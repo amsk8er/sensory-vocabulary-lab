@@ -1,0 +1,93 @@
+# 词汇感官实验室
+
+一款 AI 驱动的视觉词汇学习原型：输入英文单词，先把词义压缩成一个可感知的方向、力量、关系或变化，再生成原创单幅手绘场景。准确优先，荒诞只在能缩短理解路径时出现。学习者先看画、说感受，最后才揭开释义和例句。
+
+## 现在可以体验什么
+
+- 首页与词包创建入口。
+- `画面 → 感受 → 揭晓 → 例句` 四阶段学习流。
+- 浏览器英文朗读。
+- “场景猜词”和“一词多境”两种复习游戏。
+- 无密钥演示模式：内置 `pour`、`individual`、`transfer` 和四张原创样图。
+- 实时模式：语义策划、两场景设计、按需生图、本地缓存、重新构图和结构化错误提示。
+
+## 启动
+
+最简单的方式是双击 `start.command`，或在当前目录运行：
+
+```bash
+python3 server.py
+```
+
+然后打开终端显示的 `http://127.0.0.1:8779`。服务只监听本机，不依赖第三方 Python 包。
+
+### 启用实时生成（OpenRouter）
+
+默认使用 OpenRouter：语义策划为 `qwen/qwen3.7-plus`，图片为 `openai/gpt-image-2`。配置放在 macOS 当前用户的私有目录，不写入项目和 Git：
+
+```text
+~/Library/Application Support/词汇感官实验室/
+├── config.json
+└── openrouter.key    # 权限必须为 600
+```
+
+双击 `start.command` 时服务会自动读取这两个文件。也可用环境变量临时覆盖模型，但不要把 Key 放进命令历史：
+
+```bash
+export VOCAB_TEXT_MODEL="qwen/qwen3.7-plus"
+export VOCAB_IMAGE_MODEL="openai/gpt-image-2"
+```
+
+同一条 `pouring rain` 提示词实测中，GPT Image 2 的语义中心更单一、缩略图更有力，且本次实际费用低于 Nano Banana 2，因此作为默认模型；Nano Banana 2 仍可作为速度优先的切换项。切换时服务会把 Banana 固定到已验证的 Google Vertex 端点，规避默认路由偶发的错误凭证提示。`GET /api/health` 会显示当前供应商、模型和凭证来源，但绝不返回 Key。
+
+## 图片生成不是一步 Prompt
+
+生成链路被拆成两层：
+
+1. `prompts/scene-director.txt` 负责选词性与高频用法，寻找物理内核，发明两个表面不同但语义一致的场景，并输出 `SCENE / IMAGE_PROMPT / USAGE_HOOK`。
+2. `prompts/visual-style.txt` 负责线条、构图、颜色和图片硬约束；服务端把它与当前场景合成最终图片提示词。
+
+其中最重要的门槛是“最低充分画面”：每个元素都必须承担核心语义或必要语境。删掉某个笑点、接收者或尺度反差后，如果词义反而更直接，就必须删掉。`pour` 的演示图因此使用 `pouring rain`：画面只保留翻扣的天空巨盆和整股向下的雨。
+
+## 服务接口
+
+| 接口 | 用途 |
+|---|---|
+| `GET /api/health` | 返回演示/实时模式和模型名，不返回密钥 |
+| `GET /api/demo` | 返回内置词包 |
+| `POST /api/plan` | 用严格 JSON Schema 生成词义与两个视觉场景 |
+| `POST /api/generate-image` | 生成或命中本地图像缓存 |
+
+实时语义策划通过 OpenRouter 的 OpenAI 兼容 Chat Completions API 使用 JSON Schema；图片通过 OpenRouter Image API 生成。图片生成会对暂时性 `429/5xx` 做一次重试，对安全拦截和输入错误不盲目重试。
+
+## 测试
+
+```bash
+node --check app.js
+python3 -m unittest discover -s tests -v
+```
+
+## 设计参考与原创边界
+
+视觉工作流参考了 [Ian Xiaohei Illustrations](https://github.com/helloianneo/ian-xiaohei-illustrations) 的方法：先提炼一个认知锚点、重新发明物理隐喻、每图只表达一件事，并在生成后做视觉 QA。该项目采用 MIT License，并要求衍生文档保留名称或作者归属。
+
+本项目没有复制其“小黑”角色、示例图片、构图或源代码；演示图片由本项目单独生成，场景提示词也要求不得模仿具体艺术家、角色或既有作品。详见 `THIRD_PARTY_NOTICES.md`。
+
+## 主要文件
+
+```text
+词汇感官实验室/
+├── index.html
+├── styles.css
+├── app.js
+├── server.py
+├── start.command
+├── data/demo-wordpack.json
+├── prompts/
+│   ├── scene-director.txt
+│   └── visual-style.txt
+├── assets/
+│   ├── illustrations/
+│   └── generated/
+└── tests/test_server.py
+```

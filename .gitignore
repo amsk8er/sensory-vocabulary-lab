@@ -1,0 +1,15 @@
+assets/generated/*.png
+assets/generated/*.webp
+assets/generated/*.jpg
+!assets/generated/.gitkeep
+__pycache__/
+*.pyc
+/node_modules/
+/.next/
+/.vinext/
+/dist/
+/.wrangler/
+/.env*
+/outputs/
+/work/
+npm-debug.log*
