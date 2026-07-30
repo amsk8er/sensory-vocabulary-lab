@@ -7,7 +7,7 @@ import demoWordpack from "../data/demo-wordpack.json";
 interface Env {
   ASSETS: Fetcher;
   DB?: D1Database;
-  OPENROUTER_API_KEY?: string;
+  AIGOCODE_API_KEY?: string;
   VOCAB_TEXT_MODEL?: string;
   VOCAB_IMAGE_MODEL?: string;
   VOCAB_ACCESS_CODE?: string;
@@ -39,8 +39,10 @@ class ServiceError extends Error {
 
 const MAX_WORDS = 8;
 const MAX_WORD_LENGTH = 48;
-const DEFAULT_TEXT_MODEL = "qwen/qwen3.7-plus";
-const DEFAULT_IMAGE_MODEL = "openai/gpt-image-2";
+const AIGOCODE_API_BASE = "https://api.aigocode.com/v1";
+const DEFAULT_TEXT_MODEL = "gpt-5.4";
+const DEFAULT_IMAGE_MODEL = "gpt-image-2";
+const CLIENT_USER_AGENT = "SensoryVocabularyLab/2.0";
 const STYLE_VERSION = "embodied-deadpan-v2";
 const ACCESS_COOKIE = "vocab_access";
 const ACCESS_SESSION_SECONDS = 30 * 24 * 60 * 60;
@@ -384,15 +386,16 @@ function plannerInstructions(level: string): string {
   return `目标学习者级别：${level}。\n\n先为每个词确定该级别最常用的词性、核心释义和具体使用语境；再严格遵循下面的视觉导演规则。不要罗列全部字典义项。必须按用户输入的原始顺序返回，每个词给出两个视觉上完全不同、但语义骨架一致的场景。\n\n${sceneDirector}`;
 }
 
-async function openRouter(endpoint: string, payload: JsonObject, env: Env): Promise<JsonObject> {
-  const key = env.OPENROUTER_API_KEY?.trim();
+async function aiProvider(endpoint: string, payload: JsonObject, env: Env): Promise<JsonObject> {
+  const key = env.AIGOCODE_API_KEY?.trim();
   if (!key) throw new ServiceError(503, "api_key_missing", "当前站点尚未配置实时生成凭证。");
-  const response = await fetch(`https://openrouter.ai/api/v1/${endpoint}`, {
+  const response = await fetch(`${AIGOCODE_API_BASE}/${endpoint}`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${key}`,
+      accept: "application/json",
       "content-type": "application/json",
-      "x-title": "Sensory Vocabulary Lab",
+      "user-agent": CLIENT_USER_AGENT,
     },
     body: JSON.stringify(payload),
   });
@@ -404,7 +407,7 @@ async function openRouter(endpoint: string, payload: JsonObject, env: Env): Prom
       throw new ServiceError(
         503,
         "provider_terms_restricted",
-        "当前 OpenRouter 账户没有所选模型的使用资格（常见原因是账户或账单地区受模型条款限制）。这不是单词或画面描述触发审核，请站点维护者联系 OpenRouter 支持。",
+        "当前 AIGoCode Key 没有所选模型的使用资格。这不是单词或画面描述触发审核，请站点维护者检查 Key 的模型分组。",
         { retryable: false, upstreamStatus: 403 },
       );
     }
@@ -447,7 +450,7 @@ function normalizePlan(plan: JsonObject, requested: string[], level: string): Js
 
 async function planWordpack(request: Request, env: Env, words: string[], level: string): Promise<JsonObject> {
   const demo = await loadDemo(request, env);
-  if (!env.OPENROUTER_API_KEY?.trim()) {
+  if (!env.AIGOCODE_API_KEY?.trim()) {
     const subset = demoSubset(demo, words, level);
     if (subset) return subset;
     throw new ServiceError(503, "api_key_missing", "当前是原创样图模式，只能体验 pour、individual、transfer。");
@@ -464,7 +467,7 @@ async function planWordpack(request: Request, env: Env, words: string[], level: 
     },
     max_tokens: 6000,
   };
-  const response = await openRouter("chat/completions", payload, env);
+  const response = await aiProvider("chat/completions", payload, env);
   const choices = Array.isArray(response.choices) ? (response.choices as JsonObject[]) : [];
   const message = choices[0]?.message as JsonObject | undefined;
   const content = typeof message?.content === "string" ? message.content : "";
@@ -500,7 +503,7 @@ async function generateImage(request: Request, env: Env, payload: JsonObject): P
   const sceneId = String(payload.sceneId || "").trim();
   const scenePrompt = String(payload.imagePrompt || "").trim();
   if (!word || !sceneId || !scenePrompt) throw new ServiceError(400, "missing_image_fields", "缺少单词或画面描述。");
-  if (!env.OPENROUTER_API_KEY?.trim()) {
+  if (!env.AIGOCODE_API_KEY?.trim()) {
     const image = await findDemoImage(request, env, word, sceneId);
     if (image) return { image, source: "demo", cached: true };
     throw new ServiceError(503, "api_key_missing", "当前站点尚未配置实时手绘生成。");
@@ -509,16 +512,11 @@ async function generateImage(request: Request, env: Env, payload: JsonObject): P
   const imagePayload: JsonObject = {
     model,
     prompt: buildImagePrompt(word, scenePrompt),
-    aspect_ratio: "3:2",
+    size: "1536x1024",
+    quality: "medium",
     n: 1,
   };
-  if (model.includes("gemini")) {
-    imagePayload.resolution = "1K";
-    imagePayload.provider = { only: ["google-vertex/global"], allow_fallbacks: false };
-  } else if (model.includes("gpt-image")) {
-    imagePayload.quality = "medium";
-  }
-  const response = await openRouter("images", imagePayload, env);
+  const response = await aiProvider("images/generations", imagePayload, env);
   const data = Array.isArray(response.data) ? (response.data as JsonObject[]) : [];
   const encoded = typeof data[0]?.b64_json === "string" ? data[0].b64_json : "";
   if (!encoded) throw new ServiceError(502, "empty_image_output", "图片服务没有返回可读取的图像。");
@@ -574,9 +572,9 @@ async function handleApi(request: Request, env: Env): Promise<Response | null> {
   if (request.method === "GET" && url.pathname === "/api/health") {
     return jsonResponse({
       status: "ok",
-      mode: env.OPENROUTER_API_KEY?.trim() ? "live" : "demo",
-      provider: "openrouter",
-      credentialSource: env.OPENROUTER_API_KEY?.trim() ? "sites-secret" : "missing",
+      mode: env.AIGOCODE_API_KEY?.trim() ? "live" : "demo",
+      provider: "aigocode",
+      credentialSource: env.AIGOCODE_API_KEY?.trim() ? "server-secret" : "missing",
       textModel: env.VOCAB_TEXT_MODEL || DEFAULT_TEXT_MODEL,
       imageModel: env.VOCAB_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
       styleVersion: STYLE_VERSION,
@@ -596,7 +594,7 @@ async function handleApi(request: Request, env: Env): Promise<Response | null> {
   if (request.method === "POST" && url.pathname === "/api/generate-image") {
     await requireSiteAccess(request, env);
     const body = await readJson(request);
-    const reservation = env.OPENROUTER_API_KEY?.trim() ? await reserveImageQuota(request, env) : null;
+    const reservation = env.AIGOCODE_API_KEY?.trim() ? await reserveImageQuota(request, env) : null;
     try {
       const result = await generateImage(request, env, body);
       return jsonResponse({

@@ -64,7 +64,7 @@ test("access code gates paid routes and image quotas fail closed", async () => {
     VOCAB_QUOTA_SALT: "local-test-quota-salt",
     VOCAB_VISITOR_DAILY_LIMIT: "5",
     VOCAB_GLOBAL_DAILY_LIMIT: "30",
-    OPENROUTER_API_KEY: "test-only",
+    AIGOCODE_API_KEY: "test-only",
   };
   const context = { waitUntil() {}, passThroughOnException() {} };
   const baseHeaders = { "user-agent": "quota-test", "cf-connecting-ip": "203.0.113.8" };
@@ -105,10 +105,14 @@ test("access code gates paid routes and image quotas fail closed", async () => {
   assert.equal((await response.json()).quota.visitorRemaining, 5);
 
   const originalFetch = globalThis.fetch;
-  const upstreamPayloads = [];
+  const upstreamRequests = [];
   let upstreamFails = true;
-  globalThis.fetch = async (_url, init = {}) => {
-    upstreamPayloads.push(JSON.parse(String(init.body || "{}")));
+  globalThis.fetch = async (url, init = {}) => {
+    upstreamRequests.push({
+      url: String(url),
+      headers: new Headers(init.headers),
+      payload: JSON.parse(String(init.body || "{}")),
+    });
     if (upstreamFails) {
       upstreamFails = false;
       return new Response(JSON.stringify({
@@ -143,10 +147,14 @@ test("access code gates paid routes and image quotas fail closed", async () => {
     const restricted = await response.json();
     assert.equal(restricted.error.code, "provider_terms_restricted");
     assert.equal(restricted.error.retryable, false);
-    assert.match(upstreamPayloads[0].prompt, /original single-panel absurdist editorial cartoon/i);
-    assert.match(upstreamPayloads[0].prompt, /do not exaggerate merely to look comic/i);
-    assert.match(upstreamPayloads[0].prompt, /people are optional/i);
-    assert.doesNotMatch(upstreamPayloads[0].prompt, /the far side|gary larson/i);
+    assert.equal(upstreamRequests[0].url, "https://api.aigocode.com/v1/images/generations");
+    assert.equal(upstreamRequests[0].headers.get("user-agent"), "SensoryVocabularyLab/2.0");
+    assert.equal(upstreamRequests[0].payload.model, "gpt-image-2");
+    assert.equal(upstreamRequests[0].payload.size, "1536x1024");
+    assert.match(upstreamRequests[0].payload.prompt, /original single-panel absurdist editorial cartoon/i);
+    assert.match(upstreamRequests[0].payload.prompt, /do not exaggerate merely to look comic/i);
+    assert.match(upstreamRequests[0].payload.prompt, /people are optional/i);
+    assert.doesNotMatch(upstreamRequests[0].payload.prompt, /the far side|gary larson/i);
 
     for (let index = 0; index < 5; index += 1) {
       response = await api("/api/generate-image", {

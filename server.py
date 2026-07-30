@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import os
+import platform
 import re
 import tempfile
 import threading
@@ -28,9 +29,12 @@ DEMO_PATH = ROOT / "data" / "demo-wordpack.json"
 STYLE_PATH = ROOT / "prompts" / "visual-style.txt"
 SCENE_DIRECTOR_PATH = ROOT / "prompts" / "scene-director.txt"
 GENERATED_DIR = ROOT / "assets" / "generated"
-APP_SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "词汇感官实验室"
-
-DEFAULT_PROVIDER = "openrouter"
+APP_NAME = "sensory-vocabulary-lab"
+CLIENT_USER_AGENT = "SensoryVocabularyLab/2.0"
+DEFAULT_PROVIDER = "aigocode"
+AIGOCODE_API_BASE = "https://api.aigocode.com/v1"
+AIGOCODE_TEXT_MODEL = "gpt-5.4"
+AIGOCODE_IMAGE_MODEL = "gpt-image-2"
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 OPENROUTER_TEXT_MODEL = "qwen/qwen3.7-plus"
 OPENROUTER_IMAGE_MODEL = "openai/gpt-image-2"
@@ -84,14 +88,37 @@ def load_scene_director_prompt() -> str:
     return SCENE_DIRECTOR_PATH.read_text(encoding="utf-8").strip()
 
 
+def app_support_dir() -> Path:
+    override = os.environ.get("VOCAB_CONFIG_HOME", "").strip()
+    if override:
+        return Path(override).expanduser()
+    system = platform.system()
+    if system == "Darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    if system == "Windows":
+        appdata = os.environ.get("APPDATA", "").strip()
+        return (Path(appdata) if appdata else Path.home() / "AppData" / "Roaming") / APP_NAME
+    xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    return (Path(xdg_config) if xdg_config else Path.home() / ".config") / APP_NAME
+
+
 def config_path() -> Path:
     raw = os.environ.get("VOCAB_CONFIG_PATH", "").strip()
-    return Path(raw).expanduser() if raw else APP_SUPPORT_DIR / "config.json"
+    return Path(raw).expanduser() if raw else app_support_dir() / "config.json"
 
 
 def key_path() -> Path:
     raw = os.environ.get("VOCAB_API_KEY_FILE", "").strip()
-    return Path(raw).expanduser() if raw else APP_SUPPORT_DIR / "openrouter.key"
+    if raw:
+        return Path(raw).expanduser()
+    filenames = {
+        "aigocode": "aigocode.key",
+        "ai_builder": "ai-builder.key",
+        "openrouter": "openrouter.key",
+        "openai": "openai.key",
+        "openai_compatible": "openai-compatible.key",
+    }
+    return app_support_dir() / filenames.get(provider(), "provider.key")
 
 
 def load_local_config() -> dict[str, Any]:
@@ -128,18 +155,29 @@ def text_model() -> str:
     configured = configured_value("VOCAB_TEXT_MODEL", "text_model", "")
     if configured:
         return configured
-    return AI_BUILDER_TEXT_MODEL if provider() == "ai_builder" else OPENROUTER_TEXT_MODEL
+    defaults = {
+        "aigocode": AIGOCODE_TEXT_MODEL,
+        "ai_builder": AI_BUILDER_TEXT_MODEL,
+        "openrouter": OPENROUTER_TEXT_MODEL,
+    }
+    return defaults.get(provider(), AIGOCODE_TEXT_MODEL)
 
 
 def image_model() -> str:
     configured = configured_value("VOCAB_IMAGE_MODEL", "image_model", "")
     if configured:
         return configured
-    return AI_BUILDER_IMAGE_MODEL if provider() == "ai_builder" else OPENROUTER_IMAGE_MODEL
+    defaults = {
+        "aigocode": AIGOCODE_IMAGE_MODEL,
+        "ai_builder": AI_BUILDER_IMAGE_MODEL,
+        "openrouter": OPENROUTER_IMAGE_MODEL,
+    }
+    return defaults.get(provider(), AIGOCODE_IMAGE_MODEL)
 
 
 def api_key() -> str:
     provider_key_names = {
+        "aigocode": ("AIGOCODE_API_KEY",),
         "ai_builder": ("AI_BUILDER_TOKEN", "AI_BUILDER_API_KEY"),
         "openrouter": ("OPENROUTER_API_KEY",),
         "openai": ("OPENAI_API_KEY",),
@@ -162,6 +200,7 @@ def api_key() -> str:
 
 def credential_source() -> str:
     provider_key_names = {
+        "aigocode": ("AIGOCODE_API_KEY",),
         "ai_builder": ("AI_BUILDER_TOKEN", "AI_BUILDER_API_KEY"),
         "openrouter": ("OPENROUTER_API_KEY",),
         "openai": ("OPENAI_API_KEY",),
@@ -185,6 +224,8 @@ def api_base() -> str:
         configured = os.environ.get("OPENAI_BASE_URL", "").strip()
     if configured:
         return configured.rstrip("/")
+    if provider() == "aigocode":
+        return AIGOCODE_API_BASE
     if provider() == "ai_builder":
         return AI_BUILDER_API_BASE
     if provider() == "openrouter":
@@ -387,6 +428,8 @@ def openai_request(
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": CLIENT_USER_AGENT,
         }
         if provider() == "openrouter":
             headers["X-Title"] = "Sensory Vocabulary Lab"
@@ -531,7 +574,7 @@ def plan_wordpack(words: list[str], level: str, key: str) -> dict[str, Any]:
             details={"setup": "请按 README 配置所选模型提供商的服务端凭证。"},
         )
 
-    if provider() in {"openrouter", "ai_builder", "openai_compatible"}:
+    if provider() in {"aigocode", "openrouter", "ai_builder", "openai_compatible"}:
         response_format: dict[str, Any]
         instructions = planner_instructions(level)
         if provider() == "ai_builder":

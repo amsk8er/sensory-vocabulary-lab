@@ -10,66 +10,67 @@
 - “场景猜词”和“一词多境”两种复习游戏。
 - 无密钥演示模式：内置 `pour`、`individual`、`transfer` 和四张原创样图。
 - 实时模式：语义策划、两场景设计、按需生图、本地缓存、重新构图和结构化错误提示。
-- Builder Space 共享词库：固定访问密钥、词包与图片持久保存、按“单词 + 学习级别”跨词包复用。
 
-## 启动
+## 三步启动（AIGoCode）
 
-最简单的方式是双击 `start.command`，或在当前目录运行：
+需要 Python 3.10 或更高版本，不依赖第三方 Python 包。
+
+```bash
+git clone https://github.com/amsk8er/sensory-vocabulary-lab.git
+cd sensory-vocabulary-lab
+```
+
+1. 在 [AIGoCode 控制台](https://www.aigocode.com/dashboard/console) 新建自己的 API Key。
+   Key 所在模型分组需要同时包含 `gpt-5.4` 和 `gpt-image-2`。
+2. 在项目目录运行安全配置向导。输入过程不会回显，脚本还会验证这两个模型是否可用：
+
+```bash
+python3 scripts/configure_aigocode.py
+```
+
+3. 启动本地服务器：
 
 ```bash
 python3 server.py
 ```
 
-然后打开终端显示的 `http://127.0.0.1:8779`。服务只监听本机，不依赖第三方 Python 包。
+然后打开终端显示的 `http://127.0.0.1:8779`。macOS 也可以直接双击
+`start.command`。服务默认只监听本机，浏览器永远拿不到模型 Key。
 
-### Docker / AI Builder Space
-
-项目根目录包含可直接构建的 `Dockerfile`。容器会监听平台注入的 `PORT`，并通过
-`GET /api/health` 提供健康检查。在 AI Builder Space 部署时，平台自动注入
-`AI_BUILDER_TOKEN`，服务会自动使用 `https://space.ai-builders.com/backend/v1`：
-文字解析默认 `gpt-5`，图片默认 `gpt-image-1.5`，无需把平台 Token 写进仓库。
-
-模型接口保持可切换：`VOCAB_PROVIDER` 可设为 `ai_builder`、`openrouter`、
-`openai` 或 `openai_compatible`；`VOCAB_API_BASE`、`VOCAB_API_KEY`、
-`VOCAB_TEXT_MODEL`、`VOCAB_IMAGE_MODEL` 可分别覆盖地址、凭证和模型。
-`VOCAB_PROVIDER` 未设置而运行环境存在 `AI_BUILDER_TOKEN` 时，会自动选择
-AI Builder；显式设置其他提供商时不会误用平台 Token。
-
-组合部署在 Cindy Builder Space 时，浏览器不会直接使用模型凭证。站长另行生成一个
-至少 24 位的随机访问密钥，只把其 SHA-256 摘要配置为
-`SENSORY_VOCAB_ACCESS_KEY_SHA256`。验证成功后服务端签发 7 天有效的 HttpOnly
-Cookie；明文访问密钥不会进入仓库、数据库、日志或浏览器存储。
-
-该部署复用 Portal 的 PostgreSQL，新建隔离的 `vocab_*` 表保存共享词包、词条与
-压缩 WebP 图片。同一个规范化单词在相同学习级别只生成一次；模型或 Prompt 升级
-不会自动覆盖旧内容，只有用户明确选择“重新构图”或“重做整个词条”才会原子替换，
-并同步更新所有引用该词的词包。
-
-### 启用实时生成（OpenRouter）
-
-默认使用 OpenRouter：语义策划为 `qwen/qwen3.7-plus`，图片为 `openai/gpt-image-2`。配置放在 macOS 当前用户的私有目录，不写入项目和 Git：
+配置向导把模型设置和 Key 写到项目目录之外：
 
 ```text
-~/Library/Application Support/词汇感官实验室/
-├── config.json
-└── openrouter.key    # 权限必须为 600
+macOS:   ~/Library/Application Support/sensory-vocabulary-lab/
+Linux:   ~/.config/sensory-vocabulary-lab/
+Windows: %APPDATA%\sensory-vocabulary-lab\
 ```
 
-双击 `start.command` 时服务会自动读取这两个文件。也可用环境变量临时覆盖模型，但不要把 Key 放进命令历史：
+其中 `config.json` 只含模型名和地址，`aigocode.key` 才是凭证；在 macOS/Linux 上
+两者权限会设为 `600`。一个 AIGoCode Key 同时供文本策划和图片生成使用，不需要把
+Key 分别配置两遍。
 
-```bash
-export VOCAB_TEXT_MODEL="qwen/qwen3.7-plus"
-export VOCAB_IMAGE_MODEL="openai/gpt-image-2"
-```
+### 环境变量与其他兼容供应商
 
-同一条 `pouring rain` 提示词实测中，GPT Image 2 的语义中心更单一、缩略图更有力，且本次实际费用低于 Nano Banana 2，因此作为默认模型；Nano Banana 2 仍可作为速度优先的切换项。切换时服务会把 Banana 固定到已验证的 Google Vertex 端点，规避默认路由偶发的错误凭证提示。`GET /api/health` 会显示当前供应商、模型和凭证来源，但绝不返回 Key。
+Docker 或托管环境可把 `.env.example` 复制成未跟踪的 `.env`，再通过运行器的
+Secret 功能设置 `AIGOCODE_API_KEY`。本地直接运行时推荐使用上面的配置向导。
 
-### 公开分享保护
+服务仍支持 `ai_builder`、`openrouter`、`openai` 和 `openai_compatible`。可通过
+`VOCAB_PROVIDER`、`VOCAB_API_BASE`、`VOCAB_API_KEY`、`VOCAB_TEXT_MODEL`、
+`VOCAB_IMAGE_MODEL` 覆盖默认值。AIGoCode 的兼容地址为
+`https://api.aigocode.com/v1`，默认文本模型为 `gpt-5.4`，图片模型为
+`gpt-image-2`。
 
-ChatGPT Sites 公开版使用服务端分享口令与 D1 持久化额度。口令验证成功后写入
-HttpOnly 会话 Cookie；原始 IP 不落库，只保存加盐摘要。默认每个 IP 每天最多生成
-5 张、全站每天最多生成 30 张，均在北京时间零点重置。生成服务失败时会自动退还
-本次预占额度。线上口令、会话密钥和摘要盐只配置为 Sites 私有环境变量。
+## 开源版与生产环境的边界
+
+这个仓库只发布可独立运行的通用源码、原创演示资源和脱敏配置模板，不包含：
+
+- 任何 AIGoCode、OpenRouter、AI Builder 或站点访问密钥；
+- 生产数据库、用户词包、缓存图片、访问日志或额度记录；
+- ChatGPT Sites / Builder Space 的项目 ID、部署变量和线上回滚状态。
+
+`assets/generated/` 和所有 `.env`、`*.key` 均被 Git 忽略。若要公开部署，请让模型
+Key 只存在于服务端 Secret 中，并自行增加登录、限额、滥用防护和持久化存储；不要把
+本机版本直接暴露到公网。
 
 ## 图片生成不是一步 Prompt
 
@@ -89,23 +90,22 @@ HttpOnly 会话 Cookie；原始 IP 不落库，只保存加盐摘要。默认每
 | 接口 | 用途 |
 |---|---|
 | `GET /api/health` | 返回演示/实时模式和模型名，不返回密钥 |
-| `GET/POST /api/access` | 查询访问状态或用分享口令换取安全会话 |
 | `GET /api/demo` | 返回内置词包 |
 | `POST /api/plan` | 用严格 JSON Schema 生成词义与两个视觉场景 |
 | `POST /api/generate-image` | 生成或命中本地图像缓存 |
-| `GET/POST /api/packs` | 分页读取共享词包，或优先读取缓存后创建词包 |
-| `POST /api/scenes/:id/regenerate` | 替换一幅场景图并同步所有词包 |
-| `POST /api/entries/:id/regenerate` | 原子重做文字、两个场景与图片 |
-| `GET /api/images/:id` | 鉴权后读取持久化图片 |
-| `POST /api/import/legacy` | 幂等导入浏览器旧词包 |
 
-实时语义策划通过 OpenRouter 的 OpenAI 兼容 Chat Completions API 使用 JSON Schema；图片通过 OpenRouter Image API 生成。图片生成会对暂时性 `429/5xx` 做一次重试，对安全拦截和输入错误不盲目重试。
+实时语义策划通过 OpenAI 兼容的 Chat Completions API 使用 JSON Schema；图片通过
+`images/generations` 生成。图片生成会对暂时性 `429/5xx` 做一次重试，对安全拦截和
+输入错误不盲目重试。
 
 ## 测试
 
 ```bash
-npm test
+node --check app.js
+python3 -m unittest discover -s tests -v
 ```
+
+完整的站点适配器另有 Node 构建测试，可运行 `npm ci && npm test`。
 
 ## 设计参考与原创边界
 
@@ -124,6 +124,7 @@ npm test
 ├── app.js
 ├── server.py
 ├── start.command
+├── scripts/configure_aigocode.py
 ├── data/demo-wordpack.json
 ├── prompts/
 │   ├── scene-director.txt
@@ -131,5 +132,7 @@ npm test
 ├── assets/
 │   ├── illustrations/
 │   └── generated/
-└── tests/test_server.py
+├── tests/test_server.py
+├── SECURITY.md
+└── LICENSE
 ```

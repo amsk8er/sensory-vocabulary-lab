@@ -327,7 +327,7 @@ function renderImageStage(word) {
       <p>别急着找中文。先注意方向、重量、速度、距离，或者谁和谁的关系发生了变化。</p>
       ${sceneButtons}
       <div class="aside-tools">
-        <button class="ghost-button" data-action="regenerate-image" ${state.health?.mode !== "live" ? "disabled" : ""} title="${state.health?.mode === "live" ? "用同一语义重新构图" : "配置 OPENROUTER_API_KEY 后可重新构图"}">${icon("refresh", "button-icon")}重新构图</button>
+        <button class="ghost-button" data-action="regenerate-image" ${state.health?.mode !== "live" ? "disabled" : ""} title="${state.health?.mode === "live" ? "用同一语义重新构图" : "配置服务端模型凭证后可重新构图"}">${icon("refresh", "button-icon")}重新构图</button>
         ${state.persistentLibrary && state.activePack.source === "live" ? `<button class="text-button danger-text" data-action="regenerate-entry">重做整个词条</button>` : ""}
       </div>
       ${state.persistentLibrary && Number(word.referenceCount || 0) > 1 ? `<p class="shared-reference-note">这个词被 ${Number(word.referenceCount)} 个词包共用。重新生成会同步更新所有引用。</p>` : ""}
