@@ -1,6 +1,7 @@
 "use strict";
 
 const app = document.querySelector("#app");
+const APP_BASE_PATH = new URL(".", document.baseURI).pathname.replace(/\/?$/, "/");
 
 const STAGES = [
   { label: "画面", hint: "先让眼睛接住它" },
@@ -54,9 +55,13 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function appPath(value) {
+  return `${APP_BASE_PATH}${String(value ?? "").replace(/^\/+/, "")}`;
+}
+
 function safeImage(value) {
   const url = String(value ?? "");
-  if (/^\/assets\/[a-zA-Z0-9_./-]+$/.test(url) && !url.includes("..")) return url;
+  if (/^\/assets\/[a-zA-Z0-9_./-]+$/.test(url) && !url.includes("..")) return appPath(url);
   return /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(url) ? url : "";
 }
 
@@ -104,7 +109,7 @@ function persistActivePack() {
 }
 
 async function apiFetch(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(appPath(path), {
     ...options,
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });

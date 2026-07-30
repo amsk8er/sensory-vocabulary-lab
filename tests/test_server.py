@@ -44,6 +44,15 @@ class CoreTests(unittest.TestCase):
         self.assertIn("do not imitate any named artist", prompt)
         self.assertIn("do not start from", prompt)
 
+    def test_frontend_assets_and_api_are_subpath_compatible(self):
+        html = (PROJECT / "index.html").read_text(encoding="utf-8")
+        javascript = (PROJECT / "app.js").read_text(encoding="utf-8")
+        self.assertIn('href="styles.css"', html)
+        self.assertIn('src="app.js"', html)
+        self.assertIn("const APP_BASE_PATH", javascript)
+        self.assertIn("fetch(appPath(path)", javascript)
+        self.assertIn("return appPath(url)", javascript)
+
     def test_scene_director_preserves_reference_method(self):
         instructions = server.planner_instructions("PET")
         self.assertIn("0.5 秒", instructions)
