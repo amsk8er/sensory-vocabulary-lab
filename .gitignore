@@ -9,7 +9,9 @@ __pycache__/
 /.vinext/
 /dist/
 /.wrangler/
+*.tsbuildinfo
 /.env*
+!/.env.example
 /deploy-config.private.json
 /outputs/
 /work/

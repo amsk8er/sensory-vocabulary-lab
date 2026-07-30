@@ -120,6 +120,257 @@ img {
   }
 }
 
+/* 公开分享入口 */
+.access-shell {
+  min-height: 100vh;
+  width: min(calc(100% - 48px), 1240px);
+  margin: 0 auto;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.access-brand {
+  min-height: 84px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  font: 700 20px var(--serif);
+  letter-spacing: 0.04em;
+}
+
+.access-sheet {
+  padding: clamp(42px, 7vw, 92px) 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(340px, 0.92fr);
+  align-items: center;
+  gap: clamp(48px, 8vw, 110px);
+}
+
+.access-copy h1 {
+  max-width: 680px;
+  margin: 0;
+  font: 500 clamp(48px, 6.2vw, 82px)/1.08 var(--serif);
+  letter-spacing: -0.05em;
+}
+
+.access-copy > p {
+  max-width: 650px;
+  margin: 28px 0 32px;
+  color: var(--ink-soft);
+  font: 400 17px/1.9 var(--serif);
+}
+
+.access-form {
+  max-width: 650px;
+  padding: 23px;
+  border: 1px solid var(--line-strong);
+  border-radius: 19px 25px 17px 22px;
+  background: rgba(255, 253, 247, 0.76);
+  box-shadow: 0 16px 50px rgba(53, 44, 32, 0.07);
+}
+
+.access-form label {
+  display: block;
+  margin: 0 0 11px 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+
+.access-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.access-input-row input {
+  min-width: 0;
+  min-height: 52px;
+  padding: 0 17px;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 11px 16px 12px 15px;
+  outline: 0;
+  background: var(--sheet);
+  font: 650 15px var(--sans);
+  letter-spacing: 0.08em;
+}
+
+.access-input-row input:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 4px rgba(35, 129, 189, 0.12);
+}
+
+.access-input-row .primary-button {
+  min-height: 52px;
+  white-space: nowrap;
+}
+
+.access-rules {
+  max-width: 650px;
+  margin: 24px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  list-style: none;
+}
+
+.access-rules li {
+  min-height: 92px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-soft);
+  border-top: 1px solid var(--line-strong);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.access-rules strong {
+  color: var(--blue);
+  font: 700 23px var(--display);
+}
+
+.access-visual {
+  position: relative;
+  min-height: 500px;
+  display: grid;
+  place-items: center;
+}
+
+.access-frame {
+  position: relative;
+  width: min(100%, 440px);
+  aspect-ratio: 0.9;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 48% 52% 46% 54% / 6% 8% 7% 9%;
+  background:
+    linear-gradient(106deg, transparent 48%, rgba(35, 129, 189, 0.08) 49% 51%, transparent 52%),
+    var(--sheet);
+  box-shadow: var(--shadow);
+  transform: rotate(1.8deg);
+}
+
+.access-frame::before,
+.access-frame::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.access-frame::before {
+  width: 220px;
+  height: 108px;
+  left: -38px;
+  top: 62px;
+  border: 3px solid var(--orange);
+  border-color: var(--orange) transparent transparent;
+  border-radius: 50%;
+  transform: rotate(-13deg);
+}
+
+.access-frame::after {
+  right: -30px;
+  bottom: 38px;
+  width: 170px;
+  height: 170px;
+  border: 2px solid rgba(37, 35, 31, 0.18);
+  border-radius: 50%;
+}
+
+.access-word {
+  position: absolute;
+  left: 26px;
+  top: 18px;
+  color: var(--blue);
+  font: italic 700 34px var(--display);
+  transform: rotate(-4deg);
+}
+
+.access-eye {
+  position: relative;
+  width: 210px;
+  height: 105px;
+  margin-top: -48px;
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  border-radius: 100% 0 100% 0;
+  background: var(--paper);
+  transform: rotate(-10deg);
+}
+
+.access-eye i {
+  position: absolute;
+  width: 68px;
+  aspect-ratio: 1;
+  left: 74px;
+  top: 21px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: inset 0 0 0 20px var(--sheet);
+}
+
+.access-ink-line {
+  position: absolute;
+  width: 290px;
+  height: 80px;
+  border-bottom: 3px solid var(--ink);
+  border-radius: 50%;
+  transform: rotate(10deg);
+}
+
+.access-frame p {
+  position: absolute;
+  left: 44px;
+  bottom: 42px;
+  margin: 0;
+  color: var(--ink-soft);
+  font: 500 25px/1.12 var(--display);
+}
+
+.access-frame p em {
+  color: var(--orange);
+  font-style: italic;
+}
+
+.access-note {
+  position: absolute;
+  right: -10px;
+  top: 36px;
+  z-index: 2;
+  min-width: 96px;
+  padding: 16px 18px;
+  color: #3b342b;
+  background: #f4d78c;
+  box-shadow: 0 10px 24px rgba(70, 54, 27, 0.14);
+  font: 700 18px/1.4 var(--serif);
+  text-align: center;
+  transform: rotate(5deg);
+}
+
+.access-footer {
+  padding: 24px 0 30px;
+  color: var(--ink-soft);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  text-align: center;
+}
+
+.primary-button:disabled {
+  cursor: wait;
+  opacity: 0.58;
+  transform: none;
+}
+
 .site-shell {
   min-height: 100vh;
   display: flex;
@@ -1494,6 +1745,14 @@ select:focus-visible {
 }
 
 @media (max-width: 920px) {
+  .access-sheet {
+    grid-template-columns: 1fr;
+  }
+
+  .access-visual {
+    min-height: 430px;
+  }
+
   .hero {
     grid-template-columns: 1fr;
     margin-bottom: 74px;
@@ -1524,6 +1783,47 @@ select:focus-visible {
 }
 
 @media (max-width: 680px) {
+  .access-shell {
+    width: min(calc(100% - 28px), var(--content));
+  }
+
+  .access-brand {
+    min-height: 68px;
+    font-size: 17px;
+  }
+
+  .access-sheet {
+    padding: 44px 0 58px;
+    gap: 40px;
+  }
+
+  .access-copy h1 {
+    font-size: clamp(42px, 13vw, 62px);
+  }
+
+  .access-input-row,
+  .access-rules {
+    grid-template-columns: 1fr;
+  }
+
+  .access-input-row .primary-button {
+    width: 100%;
+  }
+
+  .access-rules li {
+    min-height: 0;
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .access-visual {
+    min-height: 360px;
+  }
+
+  .access-frame {
+    width: min(88vw, 350px);
+  }
+
   .site-header,
   .home-main,
   .home-footer,

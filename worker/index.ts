@@ -6,9 +6,15 @@ import demoWordpack from "../data/demo-wordpack.json";
 
 interface Env {
   ASSETS: Fetcher;
+  DB?: D1Database;
   OPENROUTER_API_KEY?: string;
   VOCAB_TEXT_MODEL?: string;
   VOCAB_IMAGE_MODEL?: string;
+  VOCAB_ACCESS_CODE?: string;
+  VOCAB_SESSION_SECRET?: string;
+  VOCAB_QUOTA_SALT?: string;
+  VOCAB_VISITOR_DAILY_LIMIT?: string;
+  VOCAB_GLOBAL_DAILY_LIMIT?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -35,16 +41,246 @@ const MAX_WORDS = 8;
 const MAX_WORD_LENGTH = 48;
 const DEFAULT_TEXT_MODEL = "qwen/qwen3.7-plus";
 const DEFAULT_IMAGE_MODEL = "openai/gpt-image-2";
+const ACCESS_COOKIE = "vocab_access";
+const ACCESS_SESSION_SECONDS = 30 * 24 * 60 * 60;
+const ACCESS_FAILURE_LIMIT = 10;
+const DEFAULT_VISITOR_DAILY_LIMIT = 5;
+const DEFAULT_GLOBAL_DAILY_LIMIT = 30;
+const textEncoder = new TextEncoder();
 
-function jsonResponse(payload: unknown, status = 200): Response {
+function jsonResponse(payload: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      ...Object.fromEntries(new Headers(extraHeaders)),
     },
   });
+}
+
+function accessConfigured(env: Env): boolean {
+  return Boolean(env.VOCAB_ACCESS_CODE?.trim() && env.VOCAB_SESSION_SECRET?.trim());
+}
+
+function accessMisconfigured(env: Env): boolean {
+  return Boolean(env.VOCAB_ACCESS_CODE?.trim()) !== Boolean(env.VOCAB_SESSION_SECRET?.trim());
+}
+
+function numericLimit(value: string | undefined, fallback: number, maximum: number): number {
+  const parsed = Number.parseInt(String(value || ""), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, maximum) : fallback;
+}
+
+function quotaLimits(env: Env) {
+  return {
+    visitor: numericLimit(env.VOCAB_VISITOR_DAILY_LIMIT, DEFAULT_VISITOR_DAILY_LIMIT, 100),
+    global: numericLimit(env.VOCAB_GLOBAL_DAILY_LIMIT, DEFAULT_GLOBAL_DAILY_LIMIT, 10_000),
+  };
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function hmacHex(secret: string, value: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, textEncoder.encode(value));
+  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function constantTimeEqual(left: string, right: string): Promise<boolean> {
+  const [leftHash, rightHash] = await Promise.all([sha256Hex(left), sha256Hex(right)]);
+  let different = leftHash.length ^ rightHash.length;
+  for (let index = 0; index < Math.max(leftHash.length, rightHash.length); index += 1) {
+    different |= (leftHash.charCodeAt(index) || 0) ^ (rightHash.charCodeAt(index) || 0);
+  }
+  return different === 0;
+}
+
+function cookies(request: Request): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 1) continue;
+    values.set(part.slice(0, separator).trim(), decodeURIComponent(part.slice(separator + 1).trim()));
+  }
+  return values;
+}
+
+async function createAccessSession(env: Env): Promise<string> {
+  const expires = Math.floor(Date.now() / 1000) + ACCESS_SESSION_SECONDS;
+  const payload = String(expires);
+  return `${payload}.${await hmacHex(env.VOCAB_SESSION_SECRET!.trim(), payload)}`;
+}
+
+async function hasValidAccessSession(request: Request, env: Env): Promise<boolean> {
+  if (!accessConfigured(env)) return !accessMisconfigured(env);
+  const token = cookies(request).get(ACCESS_COOKIE) || "";
+  const separator = token.indexOf(".");
+  if (separator < 1) return false;
+  const expires = token.slice(0, separator);
+  const signature = token.slice(separator + 1);
+  if (!/^\d{10}$/.test(expires) || Number(expires) <= Math.floor(Date.now() / 1000)) return false;
+  const expected = await hmacHex(env.VOCAB_SESSION_SECRET!.trim(), expires);
+  return constantTimeEqual(signature, expected);
+}
+
+function requestFingerprint(request: Request): string {
+  const forwarded = request.headers.get("cf-connecting-ip")
+    || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  const agent = request.headers.get("user-agent") || "unknown-agent";
+  return `unknown|${agent.slice(0, 180)}`;
+}
+
+async function visitorHash(request: Request, env: Env): Promise<string> {
+  const salt = env.VOCAB_QUOTA_SALT?.trim() || env.VOCAB_SESSION_SECRET?.trim() || "local-demo";
+  return (await sha256Hex(`${salt}|${requestFingerprint(request)}`)).slice(0, 40);
+}
+
+function shanghaiClock(date = new Date()): { day: string; hour: string } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]),
+  );
+  const day = `${parts.year}-${parts.month}-${parts.day}`;
+  return { day, hour: `${day}T${parts.hour}` };
+}
+
+function requireDatabase(env: Env): D1Database {
+  if (!env.DB) throw new ServiceError(503, "quota_service_unavailable", "今日生图额度暂时无法核验，请稍后再试。");
+  return env.DB;
+}
+
+async function accessIsLocked(request: Request, env: Env): Promise<boolean> {
+  if (!env.DB) return false;
+  const hash = await visitorHash(request, env);
+  const { hour } = shanghaiClock();
+  const row = await env.DB.prepare(
+    "SELECT failures FROM access_failures WHERE window_key = ? AND visitor_hash = ?",
+  ).bind(hour, hash).first<{ failures: number }>();
+  return Number(row?.failures || 0) >= ACCESS_FAILURE_LIMIT;
+}
+
+async function recordAccessFailure(request: Request, env: Env): Promise<void> {
+  if (!env.DB) return;
+  const hash = await visitorHash(request, env);
+  const { hour } = shanghaiClock();
+  await env.DB.prepare(
+    `INSERT INTO access_failures (window_key, visitor_hash, failures, updated_at)
+     VALUES (?, ?, 1, CURRENT_TIMESTAMP)
+     ON CONFLICT(window_key, visitor_hash)
+     DO UPDATE SET failures = failures + 1, updated_at = CURRENT_TIMESTAMP`,
+  ).bind(hour, hash).run();
+}
+
+async function clearAccessFailures(request: Request, env: Env): Promise<void> {
+  if (!env.DB) return;
+  const hash = await visitorHash(request, env);
+  const { hour } = shanghaiClock();
+  await env.DB.prepare(
+    "DELETE FROM access_failures WHERE window_key = ? AND visitor_hash = ?",
+  ).bind(hour, hash).run();
+}
+
+async function requireSiteAccess(request: Request, env: Env): Promise<void> {
+  if (accessMisconfigured(env)) throw new ServiceError(503, "access_config_error", "访问保护尚未正确配置。");
+  if (!(await hasValidAccessSession(request, env))) {
+    throw new ServiceError(401, "access_required", "请输入分享口令后继续。");
+  }
+}
+
+type QuotaSnapshot = {
+  visitorLimit: number;
+  visitorRemaining: number;
+  globalLimit: number;
+  globalRemaining: number;
+  resetAt: string;
+};
+
+async function quotaSnapshot(request: Request, env: Env): Promise<QuotaSnapshot> {
+  const database = requireDatabase(env);
+  const { day } = shanghaiClock();
+  const hash = await visitorHash(request, env);
+  const visitorScope = `visitor:${hash}`;
+  const [visitorRow, globalRow] = await Promise.all([
+    database.prepare("SELECT count FROM image_usage WHERE day = ? AND scope = ?").bind(day, visitorScope).first<{ count: number }>(),
+    database.prepare("SELECT count FROM image_usage WHERE day = ? AND scope = 'global'").bind(day).first<{ count: number }>(),
+  ]);
+  const limits = quotaLimits(env);
+  return {
+    visitorLimit: limits.visitor,
+    visitorRemaining: Math.max(0, limits.visitor - Number(visitorRow?.count || 0)),
+    globalLimit: limits.global,
+    globalRemaining: Math.max(0, limits.global - Number(globalRow?.count || 0)),
+    resetAt: "北京时间次日 00:00",
+  };
+}
+
+type QuotaReservation = {
+  day: string;
+  visitorScope: string;
+};
+
+async function reserveImageQuota(request: Request, env: Env): Promise<QuotaReservation> {
+  const database = requireDatabase(env);
+  const { day } = shanghaiClock();
+  const hash = await visitorHash(request, env);
+  const visitorScope = `visitor:${hash}`;
+  const limits = quotaLimits(env);
+  await database.batch([
+    database.prepare("INSERT OR IGNORE INTO image_usage (day, scope, count, updated_at) VALUES (?, ?, 0, CURRENT_TIMESTAMP)").bind(day, visitorScope),
+    database.prepare("INSERT OR IGNORE INTO image_usage (day, scope, count, updated_at) VALUES (?, 'global', 0, CURRENT_TIMESTAMP)").bind(day),
+  ]);
+
+  const visitorResult = await database.prepare(
+    "UPDATE image_usage SET count = count + 1, updated_at = CURRENT_TIMESTAMP WHERE day = ? AND scope = ? AND count < ?",
+  ).bind(day, visitorScope, limits.visitor).run();
+  if (Number(visitorResult.meta?.changes || 0) !== 1) {
+    throw new ServiceError(429, "visitor_quota_reached", `你今天的 ${limits.visitor} 张手绘额度已经用完。`, {
+      quota: await quotaSnapshot(request, env),
+    });
+  }
+
+  const globalResult = await database.prepare(
+    "UPDATE image_usage SET count = count + 1, updated_at = CURRENT_TIMESTAMP WHERE day = ? AND scope = 'global' AND count < ?",
+  ).bind(day, limits.global).run();
+  if (Number(globalResult.meta?.changes || 0) !== 1) {
+    await database.prepare(
+      "UPDATE image_usage SET count = MAX(count - 1, 0), updated_at = CURRENT_TIMESTAMP WHERE day = ? AND scope = ?",
+    ).bind(day, visitorScope).run();
+    throw new ServiceError(429, "global_quota_reached", "今天的公共手绘额度已经用完，明天再来看看。", {
+      quota: await quotaSnapshot(request, env),
+    });
+  }
+  return { day, visitorScope };
+}
+
+async function releaseImageQuota(env: Env, reservation: QuotaReservation): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE image_usage SET count = MAX(count - 1, 0), updated_at = CURRENT_TIMESTAMP WHERE day = ? AND scope = ?",
+    ).bind(reservation.day, reservation.visitorScope),
+    env.DB.prepare(
+      "UPDATE image_usage SET count = MAX(count - 1, 0), updated_at = CURRENT_TIMESTAMP WHERE day = ? AND scope = 'global'",
+    ).bind(reservation.day),
+  ]);
 }
 
 async function readJson(request: Request): Promise<JsonObject> {
@@ -284,6 +520,43 @@ async function generateImage(request: Request, env: Env, payload: JsonObject): P
 
 async function handleApi(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
+  if (request.method === "GET" && url.pathname === "/api/access") {
+    if (accessMisconfigured(env)) throw new ServiceError(503, "access_config_error", "访问保护尚未正确配置。");
+    const authorized = await hasValidAccessSession(request, env);
+    return jsonResponse({
+      accessRequired: accessConfigured(env),
+      authorized,
+      quota: authorized && accessConfigured(env) ? await quotaSnapshot(request, env) : null,
+    });
+  }
+  if (request.method === "POST" && url.pathname === "/api/access") {
+    if (accessMisconfigured(env)) throw new ServiceError(503, "access_config_error", "访问保护尚未正确配置。");
+    if (!accessConfigured(env)) {
+      return jsonResponse({ accessRequired: false, authorized: true, quota: null });
+    }
+    if (await accessIsLocked(request, env)) {
+      throw new ServiceError(429, "too_many_access_attempts", "尝试次数过多，请一小时后再试。");
+    }
+    const body = await readJson(request);
+    const code = typeof body.code === "string" ? body.code.trim().slice(0, 128) : "";
+    if (!code || !(await constantTimeEqual(code, env.VOCAB_ACCESS_CODE!.trim()))) {
+      await recordAccessFailure(request, env);
+      throw new ServiceError(401, "invalid_access_code", "分享口令不正确，请再检查一下。");
+    }
+    await clearAccessFailures(request, env);
+    const token = await createAccessSession(env);
+    return jsonResponse(
+      {
+        accessRequired: true,
+        authorized: true,
+        quota: await quotaSnapshot(request, env),
+      },
+      200,
+      {
+        "set-cookie": `${ACCESS_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${ACCESS_SESSION_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
+      },
+    );
+  }
   if (request.method === "GET" && url.pathname === "/api/health") {
     return jsonResponse({
       status: "ok",
@@ -293,19 +566,33 @@ async function handleApi(request: Request, env: Env): Promise<Response | null> {
       textModel: env.VOCAB_TEXT_MODEL || DEFAULT_TEXT_MODEL,
       imageModel: env.VOCAB_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
       styleVersion: "sensory-ink-v1",
+      protection: accessMisconfigured(env) ? "misconfigured" : accessConfigured(env) ? "access-code-and-daily-quota" : "disabled",
     });
   }
   if (request.method === "GET" && url.pathname === "/api/demo") {
     return jsonResponse(await loadDemo(request, env));
   }
   if (request.method === "POST" && url.pathname === "/api/plan") {
+    await requireSiteAccess(request, env);
     const body = await readJson(request);
     const words = cleanWords(body.words);
     const level = cleanLevel(body.level);
     return jsonResponse({ pack: await planWordpack(request, env, words, level) });
   }
   if (request.method === "POST" && url.pathname === "/api/generate-image") {
-    return jsonResponse(await generateImage(request, env, await readJson(request)));
+    await requireSiteAccess(request, env);
+    const body = await readJson(request);
+    const reservation = env.OPENROUTER_API_KEY?.trim() ? await reserveImageQuota(request, env) : null;
+    try {
+      const result = await generateImage(request, env, body);
+      return jsonResponse({
+        ...result,
+        quota: reservation ? await quotaSnapshot(request, env) : null,
+      });
+    } catch (error) {
+      if (reservation) await releaseImageQuota(env, reservation);
+      throw error;
+    }
   }
   return url.pathname.startsWith("/api/") ? jsonResponse({ error: { code: "not_found", message: "没有这个 API。" } }, 404) : null;
 }

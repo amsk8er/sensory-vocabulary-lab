@@ -21,6 +21,9 @@ const ICONS = {
 };
 
 const state = {
+  access: null,
+  accessError: "",
+  accessBusy: false,
   health: null,
   demo: null,
   savedPacks: [],
@@ -117,6 +120,7 @@ async function apiFetch(path, options = {}) {
   if (!response.ok) {
     const error = new Error(payload?.error?.message || "请求失败，请稍后重试。 ");
     error.code = payload?.error?.code;
+    error.quota = payload?.error?.quota || null;
     throw error;
   }
   return payload;
@@ -124,9 +128,14 @@ async function apiFetch(path, options = {}) {
 
 function modePill() {
   const live = state.health?.mode === "live";
+  const quota = state.access?.quota;
+  const quotaLabel = quota ? `今日还可画 ${Math.min(quota.visitorRemaining, quota.globalRemaining)} 张` : "实时生成已连接";
+  const quotaTitle = quota
+    ? `个人剩余 ${quota.visitorRemaining}/${quota.visitorLimit}；全站剩余 ${quota.globalRemaining}/${quota.globalLimit}；${quota.resetAt} 重置`
+    : `语义：${esc(state.health?.textModel)}；图片：${esc(state.health?.imageModel)}`;
   return `<span class="mode-pill ${live ? "live" : ""}" title="${
-    live ? `语义：${esc(state.health.textModel)}；图片：${esc(state.health.imageModel)}` : "未配置本机 API Key，当前使用内置样图"
-  }"><i class="mode-dot"></i><span>${live ? "实时生成已连接" : "原创样图模式"}</span></span>`;
+    live ? quotaTitle : "未配置本机 API Key，当前使用内置样图"
+  }"><i class="mode-dot"></i><span>${live ? quotaLabel : "原创样图模式"}</span></span>`;
 }
 
 function brandButton() {
@@ -206,7 +215,7 @@ function renderHome() {
         </div>
       </section>
     </main>
-    <footer class="home-footer"><p>原创视觉系统 · 单幅手绘 · 一图一义</p><p>本机优先，API Key 不进入浏览器</p></footer>
+    <footer class="home-footer"><p>原创视觉系统 · 单幅手绘 · 一图一义</p><p>访问受限额保护，API Key 不进入浏览器</p></footer>
     ${renderOverlays()}
   </div>`;
 }
@@ -455,7 +464,7 @@ function renderCreateModal() {
 individual
 transfer</textarea></div>
         <div class="form-row"><label for="level">学习级别</label><select id="level" name="level"><option>KET</option><option selected>PET</option><option>FCE</option><option>IELTS</option><option>TOEFL</option><option>GRE</option></select></div>
-        ${demoOnly ? `<p class="demo-hint">现在是原创样图模式：pour、individual、transfer 可完整体验。要生成任意新词，请在启动服务前配置 <code>OPENROUTER_API_KEY</code>。</p>` : `<p class="demo-hint">场景策划通常几十秒完成；每张手绘图可能需要约一到两分钟，会在学习时按需生成并缓存。</p>`}
+        ${demoOnly ? `<p class="demo-hint">现在是原创样图模式：pour、individual、transfer 可完整体验。要生成任意新词，请在启动服务前配置 <code>OPENROUTER_API_KEY</code>。</p>` : `<p class="demo-hint">场景策划通常几十秒完成；每张手绘图可能需要约一到两分钟，会在学习时按需生成并计入今日额度。</p>`}
         ${state.formError ? `<p class="form-error">${esc(state.formError)}</p>` : ""}
         <div class="modal-actions"><button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="submit" class="primary-button">解析并开始 ${icon("arrowRight", "button-icon")}</button></div>
       </form>
@@ -467,7 +476,50 @@ function renderOverlays() {
   return `${renderCreateModal()}${state.busy ? `<div class="busy-overlay"><div class="busy-card"><div class="ink-spinner"></div><h2>${esc(state.busy.title)}</h2><p>${esc(state.busy.detail)}</p></div></div>` : ""}${state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : ""}`;
 }
 
+function renderAccessGate() {
+  return `<main class="access-shell">
+    <header class="access-brand">
+      <span class="brand-mark">${icon("leaf")}</span>
+      <span>词汇感官实验室</span>
+    </header>
+    <section class="access-sheet" aria-labelledby="access-title">
+      <div class="access-copy">
+        <span class="eyebrow">A small gate before the sketchbook</span>
+        <h1 id="access-title">先对上暗号，<br />再铺开画纸。</h1>
+        <p>这是一个小范围分享的 AI 词汇实验。输入朋友发给你的口令，就可以用手绘场景感受一个词的方向、重量与关系。</p>
+        <form class="access-form" id="access-form">
+          <label for="access-code">分享口令</label>
+          <div class="access-input-row">
+            <input id="access-code" name="code" type="password" inputmode="text" autocomplete="one-time-code" maxlength="128" placeholder="例如 SENSE-····" required />
+            <button class="primary-button" type="submit" ${state.accessBusy ? "disabled" : ""}>${state.accessBusy ? "正在核对…" : `进入实验室 ${icon("arrowRight", "button-icon")}`}</button>
+          </div>
+          ${state.accessError ? `<p class="form-error" role="alert">${esc(state.accessError)}</p>` : ""}
+        </form>
+        <ul class="access-rules" aria-label="使用说明">
+          <li><strong>05</strong><span>每位访客每天最多生成 5 张手绘图</span></li>
+          <li><strong>30</strong><span>全站每天最多生成 30 张，次日重置</span></li>
+          <li><strong>∞</strong><span>内置样图和已保存词包可随时复习</span></li>
+        </ul>
+      </div>
+      <div class="access-visual" aria-hidden="true">
+        <div class="access-frame">
+          <span class="access-word">feel</span>
+          <div class="access-ink-line"></div>
+          <div class="access-eye"><i></i></div>
+          <p>see it<br /><em>before</em><br />you define it</p>
+        </div>
+        <span class="access-note">一图<br />一义</span>
+      </div>
+    </section>
+    <footer class="access-footer">朋友之间的小型实验 · 口令与额度只用于防止接口滥用</footer>
+  </main>`;
+}
+
 function render() {
+  if (state.access && !state.access.authorized) {
+    app.innerHTML = renderAccessGate();
+    return;
+  }
   const views = {
     home: renderHome,
     lesson: renderLesson,
@@ -577,10 +629,12 @@ async function ensureSceneImage(wordIndex, sceneIndex, regenerate = false) {
     });
     scene.image = result.image;
     scene.imageSource = result.source;
+    if (result.quota) state.access.quota = result.quota;
     delete state.imageJobs[key];
     persistActivePack();
     if (regenerate) showToast("新构图已经画好并缓存到本机。 ");
   } catch (error) {
+    if (error.quota && state.access) state.access.quota = error.quota;
     state.imageJobs[key] = { loading: false, phase: 0, error: error.message };
   } finally {
     window.clearInterval(timer);
@@ -617,6 +671,26 @@ async function createPack(form) {
     state.formError = error.message;
     state.modal = "create";
     render();
+  }
+}
+
+async function unlockAccess(form) {
+  const code = String(new FormData(form).get("code") || "").trim();
+  state.accessBusy = true;
+  state.accessError = "";
+  render();
+  try {
+    state.access = await apiFetch("/api/access", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    state.accessBusy = false;
+    await loadLab();
+  } catch (error) {
+    state.accessBusy = false;
+    state.accessError = error.message;
+    render();
+    requestAnimationFrame(() => document.querySelector("#access-code")?.focus());
   }
 }
 
@@ -735,6 +809,11 @@ app.addEventListener("input", (event) => {
 });
 
 app.addEventListener("submit", (event) => {
+  if (event.target.id === "access-form") {
+    event.preventDefault();
+    unlockAccess(event.target);
+    return;
+  }
   if (event.target.id !== "create-form") return;
   event.preventDefault();
   createPack(event.target);
@@ -755,13 +834,23 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+async function loadLab() {
+  const [health, demo] = await Promise.all([apiFetch("/api/health"), apiFetch("/api/demo")]);
+  state.health = health;
+  state.demo = { ...demo, source: "demo" };
+  state.savedPacks = readSavedPacks();
+  render();
+}
+
 async function init() {
   try {
-    const [health, demo] = await Promise.all([apiFetch("/api/health"), apiFetch("/api/demo")]);
-    state.health = health;
-    state.demo = { ...demo, source: "demo" };
-    state.savedPacks = readSavedPacks();
-    render();
+    state.access = await apiFetch("/api/access");
+    if (!state.access.authorized) {
+      render();
+      requestAnimationFrame(() => document.querySelector("#access-code")?.focus());
+      return;
+    }
+    await loadLab();
   } catch (error) {
     app.innerHTML = `<div class="boot-screen"><div class="boot-mark">!</div><h1 style="font:600 28px var(--serif);margin:0">实验室暂时没有连上生成服务</h1><p style="max-width:520px;text-align:center;line-height:1.8">${esc(error.message)}<br />请稍后刷新；如果在本机运行，请确认 <code>server.py</code> 已启动。</p></div>`;
   }

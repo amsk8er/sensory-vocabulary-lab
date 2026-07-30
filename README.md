@@ -47,6 +47,13 @@ export VOCAB_IMAGE_MODEL="openai/gpt-image-2"
 
 同一条 `pouring rain` 提示词实测中，GPT Image 2 的语义中心更单一、缩略图更有力，且本次实际费用低于 Nano Banana 2，因此作为默认模型；Nano Banana 2 仍可作为速度优先的切换项。切换时服务会把 Banana 固定到已验证的 Google Vertex 端点，规避默认路由偶发的错误凭证提示。`GET /api/health` 会显示当前供应商、模型和凭证来源，但绝不返回 Key。
 
+### 公开分享保护
+
+ChatGPT Sites 公开版使用服务端分享口令与 D1 持久化额度。口令验证成功后写入
+HttpOnly 会话 Cookie；原始 IP 不落库，只保存加盐摘要。默认每个 IP 每天最多生成
+5 张、全站每天最多生成 30 张，均在北京时间零点重置。生成服务失败时会自动退还
+本次预占额度。线上口令、会话密钥和摘要盐只配置为 Sites 私有环境变量。
+
 ## 图片生成不是一步 Prompt
 
 生成链路被拆成两层：
@@ -61,6 +68,7 @@ export VOCAB_IMAGE_MODEL="openai/gpt-image-2"
 | 接口 | 用途 |
 |---|---|
 | `GET /api/health` | 返回演示/实时模式和模型名，不返回密钥 |
+| `GET/POST /api/access` | 查询访问状态或用分享口令换取安全会话 |
 | `GET /api/demo` | 返回内置词包 |
 | `POST /api/plan` | 用严格 JSON Schema 生成词义与两个视觉场景 |
 | `POST /api/generate-image` | 生成或命中本地图像缓存 |
