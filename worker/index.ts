@@ -41,6 +41,7 @@ const MAX_WORDS = 8;
 const MAX_WORD_LENGTH = 48;
 const DEFAULT_TEXT_MODEL = "qwen/qwen3.7-plus";
 const DEFAULT_IMAGE_MODEL = "openai/gpt-image-2";
+const STYLE_VERSION = "embodied-deadpan-v2";
 const ACCESS_COOKIE = "vocab_access";
 const ACCESS_SESSION_SECONDS = 30 * 24 * 60 * 60;
 const ACCESS_FAILURE_LIMIT = 10;
@@ -578,7 +579,7 @@ async function handleApi(request: Request, env: Env): Promise<Response | null> {
       credentialSource: env.OPENROUTER_API_KEY?.trim() ? "sites-secret" : "missing",
       textModel: env.VOCAB_TEXT_MODEL || DEFAULT_TEXT_MODEL,
       imageModel: env.VOCAB_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
-      styleVersion: "sensory-ink-v1",
+      styleVersion: STYLE_VERSION,
       protection: accessMisconfigured(env) ? "misconfigured" : accessConfigured(env) ? "access-code-and-daily-quota" : "disabled",
     });
   }
