@@ -3,10 +3,12 @@ import os
 import sys
 import threading
 import unittest
+from io import BytesIO
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from unittest.mock import patch
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -84,6 +86,37 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(payload["provider"]["only"], ["google-vertex/global"])
         self.assertFalse(payload["provider"]["allow_fallbacks"])
         self.assertNotIn("quality", payload)
+
+    def test_provider_terms_error_is_actionable_and_not_retryable(self):
+        body = json.dumps(
+            {
+                "error": {
+                    "code": 403,
+                    "message": (
+                        "The request is prohibited due to a violation of "
+                        "provider Terms Of Service."
+                    ),
+                }
+            }
+        ).encode()
+        upstream_error = HTTPError(
+            "https://openrouter.ai/api/v1/images",
+            403,
+            "Forbidden",
+            {},
+            BytesIO(body),
+        )
+        with patch.object(server, "urlopen", side_effect=upstream_error):
+            with self.assertRaises(server.ServiceError) as context:
+                server.openai_request(
+                    "images",
+                    {"model": "openai/gpt-image-2", "prompt": "A red circle."},
+                    "test-key",
+                    timeout=1,
+                )
+        self.assertEqual(context.exception.status, 503)
+        self.assertEqual(context.exception.code, "provider_terms_restricted")
+        self.assertFalse(context.exception.details["retryable"])
 
     def test_normalize_plan_restores_requested_order(self):
         scene = {"captionCn": "场景", "imagePrompt": "A visible action.", "usageHookCn": "用法"}

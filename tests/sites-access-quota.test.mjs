@@ -105,8 +105,13 @@ test("access code gates paid routes and image quotas fail closed", async () => {
   globalThis.fetch = async () => {
     if (upstreamFails) {
       upstreamFails = false;
-      return new Response(JSON.stringify({ error: { message: "temporary" } }), {
-        status: 502,
+      return new Response(JSON.stringify({
+        error: {
+          code: 403,
+          message: "The request is prohibited due to a violation of provider Terms Of Service.",
+        },
+      }), {
+        status: 403,
         headers: { "content-type": "application/json" },
       });
     }
@@ -128,7 +133,10 @@ test("access code gates paid routes and image quotas fail closed", async () => {
       headers: { "content-type": "application/json", cookie },
       body: imageBody,
     });
-    assert.equal(response.status, 502);
+    assert.equal(response.status, 503);
+    const restricted = await response.json();
+    assert.equal(restricted.error.code, "provider_terms_restricted");
+    assert.equal(restricted.error.retryable, false);
 
     for (let index = 0; index < 5; index += 1) {
       response = await api("/api/generate-image", {

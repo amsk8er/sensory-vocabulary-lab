@@ -117,6 +117,7 @@ async function apiFetch(path, options = {}) {
   if (!response.ok) {
     const error = new Error(payload?.error?.message || "请求失败，请稍后重试。 ");
     error.code = payload?.error?.code;
+    error.retryable = payload?.error?.retryable !== false;
     throw error;
   }
   return payload;
@@ -235,7 +236,10 @@ function imageJobFor(word, scene) {
 function renderGenerationPlaceholder(job) {
   const phases = ["理解词义", "发明隐喻", "落笔生成"];
   if (job?.error) {
-    return `<div class="generator-placeholder"><div class="generator-sketch"></div><h3>这张画没有生成成功</h3><p>${esc(job.error)}</p><button class="secondary-button" data-action="retry-image" style="margin-top:20px">再试一次</button></div>`;
+    const retry = job.retryable === false
+      ? ""
+      : `<button class="secondary-button" data-action="retry-image" style="margin-top:20px">再试一次</button>`;
+    return `<div class="generator-placeholder"><div class="generator-sketch"></div><h3>这张画没有生成成功</h3><p>${esc(job.error)}</p>${retry}</div>`;
   }
   const phase = job?.phase ?? 0;
   return `<div class="generator-placeholder"><div class="generator-sketch"></div><h3>${job ? phases[phase] : "准备画纸"}…</h3><p>场景导演先找物理内核，再把一个视觉比喻交给画笔。</p><ol class="generation-steps">${phases
@@ -581,7 +585,12 @@ async function ensureSceneImage(wordIndex, sceneIndex, regenerate = false) {
     persistActivePack();
     if (regenerate) showToast("新构图已经画好并缓存到本机。 ");
   } catch (error) {
-    state.imageJobs[key] = { loading: false, phase: 0, error: error.message };
+    state.imageJobs[key] = {
+      loading: false,
+      phase: 0,
+      error: error.message,
+      retryable: error.retryable !== false,
+    };
   } finally {
     window.clearInterval(timer);
     render();

@@ -398,7 +398,20 @@ async function openRouter(endpoint: string, payload: JsonObject, env: Env): Prom
   const body = (await response.json().catch(() => ({}))) as JsonObject;
   if (!response.ok) {
     const remote = body.error && typeof body.error === "object" ? (body.error as JsonObject) : {};
-    throw new ServiceError(response.status === 429 ? 429 : 502, String(remote.code || "upstream_error"), String(remote.message || "生成服务暂时不可用。"));
+    const remoteMessage = String(remote.message || "生成服务暂时不可用。");
+    if (response.status === 403 && /provider terms of service/i.test(remoteMessage)) {
+      throw new ServiceError(
+        503,
+        "provider_terms_restricted",
+        "当前 OpenRouter 账户没有所选模型的使用资格（常见原因是账户或账单地区受模型条款限制）。这不是单词或画面描述触发审核，请站点维护者联系 OpenRouter 支持。",
+        { retryable: false, upstreamStatus: 403 },
+      );
+    }
+    throw new ServiceError(
+      response.status === 429 ? 429 : 502,
+      String(remote.code || "upstream_error"),
+      remoteMessage,
+    );
   }
   return body;
 }

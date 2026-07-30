@@ -368,6 +368,14 @@ def openai_request(
             if exc.code in {429, 500, 502, 503, 504} and attempt == 0:
                 time.sleep(0.6)
                 continue
+            if exc.code == 403 and "provider terms of service" in remote_message.casefold():
+                raise ServiceError(
+                    503,
+                    "provider_terms_restricted",
+                    "当前 OpenRouter 账户没有所选模型的使用资格（常见原因是账户或账单地区受模型条款限制）。"
+                    "这不是单词或画面描述触发审核，请站点维护者联系 OpenRouter 支持。",
+                    details={"retryable": False, "upstreamStatus": 403},
+                ) from exc
             if remote_code == "moderation_blocked":
                 raise ServiceError(
                     400,
