@@ -24,9 +24,15 @@ python3 server.py
 ### Docker / AI Builder Space
 
 项目根目录包含可直接构建的 `Dockerfile`。容器会监听平台注入的 `PORT`，并通过
-`GET /api/health` 提供健康检查。线上实时生成需要在托管平台配置
-`OPENROUTER_API_KEY`；可选配置 `VOCAB_TEXT_MODEL` 和 `VOCAB_IMAGE_MODEL`。
-这些值只应作为平台私有环境变量提交，不要写入仓库。
+`GET /api/health` 提供健康检查。在 AI Builder Space 部署时，平台自动注入
+`AI_BUILDER_TOKEN`，服务会自动使用 `https://space.ai-builders.com/backend/v1`：
+文字解析默认 `gpt-5`，图片默认 `gpt-image-1.5`，无需把平台 Token 写进仓库。
+
+模型接口保持可切换：`VOCAB_PROVIDER` 可设为 `ai_builder`、`openrouter`、
+`openai` 或 `openai_compatible`；`VOCAB_API_BASE`、`VOCAB_API_KEY`、
+`VOCAB_TEXT_MODEL`、`VOCAB_IMAGE_MODEL` 可分别覆盖地址、凭证和模型。
+`VOCAB_PROVIDER` 未设置而运行环境存在 `AI_BUILDER_TOKEN` 时，会自动选择
+AI Builder；显式设置其他提供商时不会误用平台 Token。
 
 ### 启用实时生成（OpenRouter）
 
