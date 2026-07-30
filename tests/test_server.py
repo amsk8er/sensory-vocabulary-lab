@@ -122,8 +122,31 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(payload["model"], "gpt-image-1.5")
         self.assertEqual(payload["size"], "1536x1024")
         self.assertEqual(payload["quality"], "medium")
-        self.assertEqual(payload["response_format"], "b64_json")
+        self.assertNotIn("response_format", payload)
         self.assertEqual(payload["output_format"], "png")
+
+    def test_ai_builder_banana_uses_minimal_compatible_payload(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "AI_BUILDER_TOKEN": "space-token",
+                    "VOCAB_PROVIDER": "ai_builder",
+                    "VOCAB_IMAGE_MODEL": "gemini-2.5-flash-image",
+                },
+                clear=True,
+            ),
+            patch.object(server, "load_local_config", return_value={}),
+        ):
+            payload = server.image_request_payload("draw rain")
+        self.assertEqual(
+            payload,
+            {
+                "model": "gemini-2.5-flash-image",
+                "prompt": "draw rain",
+                "n": 1,
+            },
+        )
 
     def test_explicit_provider_can_override_ai_builder_auto_detection(self):
         with (

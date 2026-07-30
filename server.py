@@ -234,7 +234,14 @@ def image_request_payload(prompt: str) -> dict[str, Any]:
         "n": 1,
     }
     if provider() == "ai_builder":
-        payload.update({"response_format": "b64_json", "output_format": "png"})
+        if "gemini" in model.casefold():
+            # The Builder proxy accepts Gemini image generation through the
+            # OpenAI-compatible endpoint, but forwards GPT-only tuning fields
+            # as-is. Keep the Banana request deliberately minimal.
+            return {"model": model, "prompt": prompt, "n": 1}
+        # GPT image models return base64 data by default and reject the legacy
+        # response_format parameter even though the Builder proxy documents it.
+        payload["output_format"] = "png"
     return payload
 
 
