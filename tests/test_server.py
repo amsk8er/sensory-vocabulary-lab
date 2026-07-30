@@ -112,29 +112,80 @@ class CoreTests(unittest.TestCase):
         payload = {"choices": [{"message": {"content": '{"ok":true}'}}]}
         self.assertEqual(server.extract_chat_text(payload), '{"ok":true}')
 
-    def test_openrouter_defaults_and_gpt_image_payload(self):
-        self.assertEqual(server.provider(), "openrouter")
-        self.assertEqual(server.image_endpoint(), "images")
+    def test_aigocode_defaults_and_gpt_image_payload(self):
+        self.assertEqual(server.provider(), "aigocode")
+        self.assertEqual(server.api_base(), "https://api.aigocode.com/v1")
+        self.assertEqual(server.text_model(), "gpt-5.4")
+        self.assertEqual(server.image_model(), "gpt-image-2")
+        self.assertEqual(server.image_endpoint(), "images/generations")
         payload = server.image_request_payload("draw rain")
-        self.assertEqual(payload["model"], "openai/gpt-image-2")
-        self.assertEqual(payload["aspect_ratio"], "3:2")
+        self.assertEqual(payload["model"], "gpt-image-2")
+        self.assertEqual(payload["size"], "1536x1024")
         self.assertEqual(payload["quality"], "medium")
-        self.assertNotIn("size", payload)
+
+    def test_aigocode_key_is_server_side(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "AIGOCODE_API_KEY": "aigocode-test-token",
+                    "VOCAB_CONFIG_PATH": str(PROJECT / "tests" / ".missing-config"),
+                },
+                clear=True,
+            ),
+            patch.object(server, "load_local_config", return_value={}),
+        ):
+            self.assertEqual(server.api_key(), "aigocode-test-token")
+            self.assertEqual(server.credential_source(), "AIGOCODE_API_KEY")
 
     def test_openrouter_banana_payload_pins_working_provider(self):
-        previous = os.environ.get("VOCAB_IMAGE_MODEL")
-        os.environ["VOCAB_IMAGE_MODEL"] = "google/gemini-3.1-flash-image"
-        try:
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "VOCAB_PROVIDER": "openrouter",
+                    "VOCAB_IMAGE_MODEL": "google/gemini-3.1-flash-image",
+                },
+                clear=True,
+            ),
+            patch.object(server, "load_local_config", return_value={}),
+        ):
             payload = server.image_request_payload("draw rain")
-        finally:
-            if previous is None:
-                os.environ.pop("VOCAB_IMAGE_MODEL", None)
-            else:
-                os.environ["VOCAB_IMAGE_MODEL"] = previous
         self.assertEqual(payload["resolution"], "1K")
         self.assertEqual(payload["provider"]["only"], ["google-vertex/global"])
         self.assertFalse(payload["provider"]["allow_fallbacks"])
         self.assertNotIn("quality", payload)
+
+    def test_aigocode_requests_use_compatible_user_agent(self):
+        captured = {}
+
+        class FakeResponse:
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return b"{}"
+
+        def fake_urlopen(request, *, timeout):
+            captured["headers"] = dict(request.header_items())
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        with (
+            patch.dict(os.environ, {"VOCAB_PROVIDER": "aigocode"}, clear=True),
+            patch.object(server, "load_local_config", return_value={}),
+            patch.object(server, "urlopen", side_effect=fake_urlopen),
+        ):
+            server.openai_request("models/test", {"ok": True}, "test-key", timeout=3)
+        normalized = {key.casefold(): value for key, value in captured["headers"].items()}
+        self.assertEqual(normalized["user-agent"], "SensoryVocabularyLab/2.0")
+        self.assertEqual(normalized["accept"], "application/json")
+        self.assertEqual(captured["timeout"], 3)
 
     def test_ai_builder_token_selects_platform_models_and_payload(self):
         with (
@@ -356,9 +407,10 @@ class HttpTests(unittest.TestCase):
     def test_health_and_demo(self):
         health = self.get_json("/api/health")
         self.assertEqual(health["status"], "ok")
-        self.assertEqual(health["provider"], "openrouter")
+        self.assertEqual(health["provider"], "aigocode")
         self.assertEqual(health["credentialSource"], "missing")
-        self.assertEqual(health["textModel"], "qwen/qwen3.7-plus")
+        self.assertEqual(health["textModel"], "gpt-5.4")
+        self.assertEqual(health["imageModel"], "gpt-image-2")
         self.assertIn(health["mode"], {"demo", "live"})
         demo = self.get_json("/api/demo")
         self.assertEqual(len(demo["words"]), 3)

@@ -12,6 +12,8 @@ __pycache__/
 *.tsbuildinfo
 /.env*
 !/.env.example
+*.key
+/.openai/hosting.json
 /deploy-config.private.json
 /outputs/
 /work/
