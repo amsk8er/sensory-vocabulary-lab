@@ -23,8 +23,14 @@ const ICONS = {
 
 const state = {
   health: null,
+  access: { configured: true, authenticated: true },
+  persistentLibrary: false,
   demo: null,
   savedPacks: [],
+  legacyPacks: [],
+  legacyImported: false,
+  packsOffset: 0,
+  hasMorePacks: false,
   view: "home",
   activePack: null,
   wordIndex: 0,
@@ -40,6 +46,7 @@ const state = {
   guessReveal: false,
   guessResult: "",
   multiReveal: false,
+  accessError: "",
 };
 
 function esc(value) {
@@ -62,6 +69,7 @@ function appPath(value) {
 function safeImage(value) {
   const url = String(value ?? "");
   if (/^\/assets\/[a-zA-Z0-9_./-]+$/.test(url) && !url.includes("..")) return appPath(url);
+  if (/^\/api\/images\/[a-zA-Z0-9_-]+$/.test(url)) return appPath(url);
   return /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(url) ? url : "";
 }
 
@@ -102,6 +110,7 @@ function savePacks() {
 
 function persistActivePack() {
   if (!state.activePack || state.activePack.source !== "live") return;
+  if (state.persistentLibrary) return;
   const existing = state.savedPacks.findIndex((pack) => pack.id === state.activePack.id);
   if (existing >= 0) state.savedPacks[existing] = clone(state.activePack);
   else state.savedPacks.unshift(clone(state.activePack));
@@ -123,9 +132,38 @@ async function apiFetch(path, options = {}) {
     const error = new Error(payload?.error?.message || "请求失败，请稍后重试。 ");
     error.code = payload?.error?.code;
     error.retryable = payload?.error?.retryable !== false;
+    error.details = payload?.error?.details || {};
+    if (response.status === 401 && error.code === "access_required") {
+      state.access.authenticated = false;
+    }
     throw error;
   }
   return payload;
+}
+
+function renderAccessGate() {
+  document.title = "进入词汇感官实验室";
+  const configured = state.access?.configured !== false;
+  return `<main class="access-shell">
+    <section class="access-card" aria-labelledby="access-title">
+      <div class="access-mark">${icon("leaf")}</div>
+      <span class="eyebrow">Private vocabulary garden</span>
+      <h1 id="access-title">先打开这间<br />视觉实验室。</h1>
+      <p>输入站点访问密钥。验证只在服务端完成，密钥不会保存在浏览器或写进词包。</p>
+      ${configured ? `<form id="access-form" class="access-form">
+        <label for="access-key">访问密钥</label>
+        <div class="access-input-row"><input id="access-key" name="key" type="password" autocomplete="current-password" required autofocus placeholder="••••••••••••••••••••" /><button class="primary-button" type="submit">进入实验室 ${icon("arrowRight", "button-icon")}</button></div>
+        ${state.accessError ? `<p class="form-error">${esc(state.accessError)}</p>` : ""}
+      </form>` : `<div class="access-config-error"><strong>站点还没有配置访问密钥</strong><p>请维护者设置 <code>SENSORY_VOCAB_ACCESS_KEY_SHA256</code> 后重新部署。</p></div>`}
+      <footer><span>固定密钥访问</span><span>HttpOnly 安全会话</span><span>共享词库</span></footer>
+    </section>
+    <aside class="access-sketch" aria-hidden="true">
+      <div class="access-word">feel</div>
+      <div class="access-arrow">↘</div>
+      <div class="access-frame"><span>先看见</span><i></i><b></b></div>
+      <p>词义在门后，<br />画面在眼前。</p>
+    </aside>
+  </main>`;
 }
 
 function modePill() {
@@ -146,6 +184,7 @@ function homeHeader() {
     ${brandButton()}
     <div class="header-actions">
       ${modePill()}
+      ${state.persistentLibrary ? `<button class="text-button" data-action="logout">退出密钥</button>` : ""}
       <button class="primary-button" data-action="open-create">${icon("plus", "button-icon")}<span>新建词包</span></button>
     </div>
   </header>`;
@@ -171,7 +210,7 @@ function packCard(pack, index) {
     <span class="pack-meta"><span class="level-tag">${esc(pack.level)}</span><span>${esc(pack.date || "刚刚")}</span></span>
     <h3>${esc(pack.title)}</h3>
     <p>${esc(sample)}</p>
-    <span class="pack-footer"><span>${pack.words.length} 个词 · ${pack.source === "live" ? "实时词包" : "内置示范"}</span><span class="arrow-doodle">↗</span></span>
+    <span class="pack-footer"><span>${pack.words.length} 个词 · ${pack.source === "live" ? (state.persistentLibrary ? "共享词包" : "实时词包") : "内置示范"}</span><span class="arrow-doodle">↗</span></span>
   </button>`;
 }
 
@@ -180,6 +219,9 @@ function renderHome() {
   const demoPour = safeImage(state.demo?.words?.[0]?.scenes?.[0]?.image);
   const demoIndividual = safeImage(state.demo?.words?.[1]?.scenes?.[0]?.image);
   const cards = allPacks().map(packCard).join("");
+  const importNotice = state.persistentLibrary && state.legacyPacks.length && !state.legacyImported
+    ? `<aside class="import-notice"><div><span class="micro-label">发现旧版内容</span><h3>浏览器里还有 ${state.legacyPacks.length} 个本地词包</h3><p>可以把文字和仍可读取的图片并入共享词库；已有共享词条不会被覆盖。</p></div><div class="import-actions"><button class="ghost-button" data-action="dismiss-import">暂不导入</button><button class="secondary-button" data-action="import-legacy">确认导入</button></div></aside>`
+    : "";
   return `<div class="site-shell">
     ${homeHeader()}
     <main class="home-main">
@@ -203,16 +245,18 @@ function renderHome() {
 
       <section aria-labelledby="packs-heading">
         <div class="section-heading">
-          <h2 id="packs-heading">我的词包</h2>
-          <p>每个词走过四步：看画面、说感受、揭开词义、放进例句；完成后再用两种小游戏检查视觉记忆。</p>
+          <h2 id="packs-heading">${state.persistentLibrary ? "共享词包库" : "我的词包"}</h2>
+          <p>${state.persistentLibrary ? "同一个词在相同学习级别只生成一次。新词包遇到旧词，会直接接回已经保存的文字与画面。" : "每个词走过四步：看画面、说感受、揭开词义、放进例句；完成后再用两种小游戏检查视觉记忆。"}</p>
         </div>
+        ${importNotice}
         <div class="pack-grid">
           ${cards}
           <button class="empty-card" data-action="open-create"><span class="plus-doodle">+</span><span>新建一个词包</span></button>
         </div>
+        ${state.persistentLibrary && state.hasMorePacks ? `<div class="load-more-row"><button class="secondary-button" data-action="load-more-packs">加载更早的词包</button></div>` : ""}
       </section>
     </main>
-    <footer class="home-footer"><p>原创视觉系统 · 单幅手绘 · 一图一义</p><p>本机优先，API Key 不进入浏览器</p></footer>
+    <footer class="home-footer"><p>原创视觉系统 · 单幅手绘 · 一图一义</p><p>${state.persistentLibrary ? "文字与图片持久保存 · 模型密钥不进入浏览器" : "本机优先，API Key 不进入浏览器"}</p></footer>
     ${renderOverlays()}
   </div>`;
 }
@@ -255,7 +299,9 @@ function renderGenerationPlaceholder(job) {
 function renderImageStage(word) {
   const sceneIndex = state.sceneByWord[word.id] || 0;
   const scene = word.scenes[sceneIndex] || word.scenes[0];
-  const source = state.activePack.source === "live" ? "AI 实时手绘" : "原创内置样图";
+  const source = state.activePack.source === "live"
+    ? (state.persistentLibrary ? "共享词库手绘" : "AI 实时手绘")
+    : "原创内置样图";
   const image = safeImage(scene.image);
   const job = imageJobFor(word, scene);
   const sceneButtons = word.scenes.length > 1
@@ -282,7 +328,9 @@ function renderImageStage(word) {
       ${sceneButtons}
       <div class="aside-tools">
         <button class="ghost-button" data-action="regenerate-image" ${state.health?.mode !== "live" ? "disabled" : ""} title="${state.health?.mode === "live" ? "用同一语义重新构图" : "配置 OPENROUTER_API_KEY 后可重新构图"}">${icon("refresh", "button-icon")}重新构图</button>
+        ${state.persistentLibrary && state.activePack.source === "live" ? `<button class="text-button danger-text" data-action="regenerate-entry">重做整个词条</button>` : ""}
       </div>
+      ${state.persistentLibrary && Number(word.referenceCount || 0) > 1 ? `<p class="shared-reference-note">这个词被 ${Number(word.referenceCount)} 个词包共用。重新生成会同步更新所有引用。</p>` : ""}
     </aside>
   </article>`;
 }
@@ -464,7 +512,7 @@ function renderCreateModal() {
 individual
 transfer</textarea></div>
         <div class="form-row"><label for="level">学习级别</label><select id="level" name="level"><option>KET</option><option selected>PET</option><option>FCE</option><option>IELTS</option><option>TOEFL</option><option>GRE</option></select></div>
-        ${demoOnly ? `<p class="demo-hint">现在是原创样图模式：pour、individual、transfer 可完整体验。要生成任意新词，请在启动服务前配置 <code>OPENROUTER_API_KEY</code>。</p>` : `<p class="demo-hint">场景策划通常几十秒完成；每张手绘图可能需要约一到两分钟，会在学习时按需生成并缓存。</p>`}
+        ${demoOnly ? `<p class="demo-hint">现在是原创样图模式：pour、individual、transfer 可完整体验。要生成任意新词，请由站点维护者配置服务端模型。</p>` : state.persistentLibrary ? `<p class="demo-hint">系统会先检查共享词库。已保存的“单词 + 学习级别”会直接复用；只为缺失词生成新内容。</p>` : `<p class="demo-hint">场景策划通常几十秒完成；每张手绘图可能需要约一到两分钟，会在学习时按需生成并缓存。</p>`}
         ${state.formError ? `<p class="form-error">${esc(state.formError)}</p>` : ""}
         <div class="modal-actions"><button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="submit" class="primary-button">解析并开始 ${icon("arrowRight", "button-icon")}</button></div>
       </form>
@@ -477,6 +525,10 @@ function renderOverlays() {
 }
 
 function render() {
+  if (state.persistentLibrary && !state.access.authenticated) {
+    app.innerHTML = renderAccessGate();
+    return;
+  }
   const views = {
     home: renderHome,
     lesson: renderLesson,
@@ -485,6 +537,101 @@ function render() {
     multi: renderMulti,
   };
   app.innerHTML = (views[state.view] || renderHome)();
+}
+
+async function loadPacks({ append = false } = {}) {
+  if (!state.persistentLibrary) return;
+  const offset = append ? state.packsOffset : 0;
+  const result = await apiFetch(`/api/packs?limit=24&offset=${offset}`);
+  state.savedPacks = append
+    ? [...state.savedPacks, ...(result.packs || [])]
+    : (result.packs || []);
+  state.packsOffset = state.savedPacks.length;
+  state.hasMorePacks = Boolean(result.hasMore);
+}
+
+function replaceEntryEverywhere(entry) {
+  const replaceInPack = (pack) => {
+    if (!pack?.words) return;
+    pack.words = pack.words.map((word) => word.id === entry.id ? clone(entry) : word);
+  };
+  for (const pack of state.savedPacks) replaceInPack(pack);
+  replaceInPack(state.activePack);
+}
+
+async function regenerateCurrentEntry() {
+  const word = currentWord();
+  if (!word || !state.persistentLibrary) return;
+  const references = Number(word.referenceCount || 1);
+  const message = references > 1
+    ? `“${word.word}”被 ${references} 个词包共用。重做会替换文字、两个场景和图片，并同步更新所有词包。继续吗？`
+    : `重做“${word.word}”会替换文字、两个场景和图片。继续吗？`;
+  if (!window.confirm(message)) return;
+  state.busy = {
+    title: `正在重做 ${word.word}`,
+    detail: "旧内容会一直保留；只有新的文字和两张图全部完成后才会替换。",
+  };
+  render();
+  try {
+    const result = await apiFetch(`/api/entries/${encodeURIComponent(word.id)}/regenerate`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
+    replaceEntryEverywhere(result.entry);
+    state.busy = null;
+    showToast(`已同步更新 ${result.affectedPacks || 1} 个词包。`, 4200);
+  } catch (error) {
+    state.busy = null;
+    showToast(`重做失败，旧词条没有改变：${error.message}`, 5200);
+  }
+}
+
+async function importLegacyPacks() {
+  if (!state.legacyPacks.length) return;
+  state.busy = {
+    title: "正在搬入旧词包",
+    detail: "已有共享词条不会被覆盖；失效图片会保留为待生成状态。",
+  };
+  render();
+  try {
+    const result = await apiFetch("/api/import/legacy", {
+      method: "POST",
+      body: JSON.stringify({ packs: state.legacyPacks }),
+    });
+    localStorage.setItem("sensory-vocab-imported-v1", "1");
+    state.legacyImported = true;
+    await loadPacks();
+    state.busy = null;
+    showToast(`已导入 ${result.importedPacks} 个词包；${result.missingImages} 张旧图需要按需重画。`, 5200);
+  } catch (error) {
+    state.busy = null;
+    showToast(`旧词包导入失败：${error.message}`, 5200);
+  }
+}
+
+async function logout() {
+  try {
+    await apiFetch("/api/access", { method: "DELETE", body: "{}" });
+  } catch {
+    // Even if the network request fails, return the interface to the gate.
+  }
+  state.access.authenticated = false;
+  state.activePack = null;
+  state.savedPacks = [];
+  state.view = "home";
+  render();
+}
+
+async function waitForLibraryReady(initialHealth) {
+  let health = initialHealth;
+  for (let attempt = 0; health?.persistentLibrary && !health?.libraryReady && attempt < 20; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
+    health = await apiFetch("/api/health");
+  }
+  if (health?.persistentLibrary && !health?.libraryReady) {
+    throw new Error("共享词库启动超时，请稍后刷新。");
+  }
+  return health;
 }
 
 function showToast(message, duration = 2800) {
@@ -578,17 +725,30 @@ async function ensureSceneImage(wordIndex, sceneIndex, regenerate = false) {
     const result = await apiFetch("/api/generate-image", {
       method: "POST",
       body: JSON.stringify({
-        word: word.word,
         sceneId: scene.id,
-        imagePrompt: scene.imagePrompt,
         regenerate,
       }),
     });
-    scene.image = result.image;
-    scene.imageSource = result.source;
+    const updateScene = (pack) => {
+      for (const candidate of pack?.words || []) {
+        const target = (candidate.scenes || []).find((item) => item.id === scene.id);
+        if (target) {
+          target.image = result.image;
+          target.imageSource = result.source;
+          target.imageRevision = Number(target.imageRevision || 0) + 1;
+        }
+      }
+    };
+    updateScene(state.activePack);
+    for (const pack of state.savedPacks) updateScene(pack);
     delete state.imageJobs[key];
     persistActivePack();
-    if (regenerate) showToast("新构图已经画好并缓存到本机。 ");
+    if (regenerate) {
+      const affected = Number(result.affectedPacks || word.referenceCount || 1);
+      showToast(state.persistentLibrary
+        ? `新构图已保存，并同步到 ${affected} 个词包。`
+        : "新构图已经画好并缓存到本机。");
+    }
   } catch (error) {
     state.imageJobs[key] = {
       loading: false,
@@ -613,18 +773,29 @@ async function createPack(form) {
   render();
 
   try {
-    const result = await apiFetch("/api/plan", {
+    const result = await apiFetch(state.persistentLibrary ? "/api/packs" : "/api/plan", {
       method: "POST",
       body: JSON.stringify({ words, level }),
     });
     const pack = result.pack;
     if (pack.source === "live") {
       state.savedPacks.unshift(clone(pack));
-      state.savedPacks = state.savedPacks.slice(0, 8);
-      savePacks();
+      if (!state.persistentLibrary) {
+        state.savedPacks = state.savedPacks.slice(0, 8);
+        savePacks();
+      } else {
+        state.packsOffset = state.savedPacks.length;
+      }
     }
     state.busy = null;
     state.modal = null;
+    if (state.persistentLibrary) {
+      const hits = (result.cacheHits || []).length;
+      const generated = (result.generatedWords || []).length;
+      if (hits) {
+        showToast(`已从共享词库读取 ${hits} 个词，只新生成 ${generated} 个。`, 4400);
+      }
+    }
     activatePack(pack);
   } catch (error) {
     state.busy = null;
@@ -659,6 +830,29 @@ app.addEventListener("click", (event) => {
     case "open-pack":
       openPack(button.dataset.packId);
       break;
+    case "logout":
+      logout();
+      break;
+    case "load-more-packs":
+      state.busy = { title: "正在翻找旧词包", detail: "从共享词库取回更早保存的内容。" };
+      render();
+      loadPacks({ append: true })
+        .then(() => {
+          state.busy = null;
+          render();
+        })
+        .catch((error) => {
+          state.busy = null;
+          showToast(error.message, 4200);
+        });
+      break;
+    case "import-legacy":
+      importLegacyPacks();
+      break;
+    case "dismiss-import":
+      state.legacyImported = true;
+      render();
+      break;
     case "set-stage":
       state.stage = Number(button.dataset.stage);
       render();
@@ -686,9 +880,19 @@ app.addEventListener("click", (event) => {
     case "regenerate-image": {
       const word = currentWord();
       const index = state.sceneByWord[word.id] || 0;
+      if (state.persistentLibrary) {
+        const references = Number(word.referenceCount || 1);
+        const message = references > 1
+          ? `这张图被 ${references} 个词包共用。重新构图后会同步替换，继续吗？`
+          : "重新构图会替换当前已保存图片，继续吗？";
+        if (!window.confirm(message)) break;
+      }
       ensureSceneImage(state.wordIndex, index, true);
       break;
     }
+    case "regenerate-entry":
+      regenerateCurrentEntry();
+      break;
     case "retry-image": {
       const word = currentWord();
       const index = state.sceneByWord[word.id] || 0;
@@ -749,9 +953,37 @@ app.addEventListener("input", (event) => {
 });
 
 app.addEventListener("submit", (event) => {
-  if (event.target.id !== "create-form") return;
-  event.preventDefault();
-  createPack(event.target);
+  if (event.target.id === "create-form") {
+    event.preventDefault();
+    createPack(event.target);
+    return;
+  }
+  if (event.target.id === "access-form") {
+    event.preventDefault();
+    const key = String(new FormData(event.target).get("key") || "");
+    state.accessError = "";
+    state.busy = { title: "正在核对密钥", detail: "验证只在服务端完成。" };
+    render();
+    apiFetch("/api/access", {
+      method: "POST",
+      body: JSON.stringify({ key }),
+    })
+      .then(async () => {
+        state.access.authenticated = true;
+        state.busy = null;
+        await Promise.all([loadPacks(), apiFetch("/api/demo").then((demo) => {
+          state.demo = { ...demo, source: "demo" };
+        })]);
+        render();
+      })
+      .catch((error) => {
+        state.access.authenticated = false;
+        state.busy = null;
+        state.accessError = error.message;
+        render();
+        requestAnimationFrame(() => document.querySelector("#access-key")?.focus());
+      });
+  }
 });
 
 document.addEventListener("keydown", (event) => {
@@ -771,10 +1003,25 @@ document.addEventListener("keydown", (event) => {
 
 async function init() {
   try {
-    const [health, demo] = await Promise.all([apiFetch("/api/health"), apiFetch("/api/demo")]);
+    const health = await waitForLibraryReady(await apiFetch("/api/health"));
     state.health = health;
-    state.demo = { ...demo, source: "demo" };
-    state.savedPacks = readSavedPacks();
+    state.persistentLibrary = Boolean(health.persistentLibrary);
+    state.legacyPacks = readSavedPacks();
+    state.legacyImported = localStorage.getItem("sensory-vocab-imported-v1") === "1";
+    if (state.persistentLibrary) {
+      state.access = await apiFetch("/api/access");
+      if (state.access.authenticated) {
+        const [demo] = await Promise.all([
+          apiFetch("/api/demo"),
+          loadPacks(),
+        ]);
+        state.demo = { ...demo, source: "demo" };
+      }
+    } else {
+      const demo = await apiFetch("/api/demo");
+      state.demo = { ...demo, source: "demo" };
+      state.savedPacks = state.legacyPacks;
+    }
     render();
   } catch (error) {
     app.innerHTML = `<div class="boot-screen"><div class="boot-mark">!</div><h1 style="font:600 28px var(--serif);margin:0">实验室暂时没有连上生成服务</h1><p style="max-width:520px;text-align:center;line-height:1.8">${esc(error.message)}<br />请稍后刷新；如果在本机运行，请确认 <code>server.py</code> 已启动。</p></div>`;
