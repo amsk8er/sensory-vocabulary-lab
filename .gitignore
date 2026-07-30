@@ -10,6 +10,7 @@ __pycache__/
 /dist/
 /.wrangler/
 /.env*
+/deploy-config.private.json
 /outputs/
 /work/
 npm-debug.log*

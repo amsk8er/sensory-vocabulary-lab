@@ -272,7 +272,7 @@ function renderImageStage(word) {
       <p>别急着找中文。先注意方向、重量、速度、距离，或者谁和谁的关系发生了变化。</p>
       ${sceneButtons}
       <div class="aside-tools">
-        <button class="ghost-button" data-action="regenerate-image" ${state.health?.mode !== "live" ? "disabled" : ""} title="${state.health?.mode === "live" ? "用同一语义重新构图" : "配置 OPENAI_API_KEY 后可重新构图"}">${icon("refresh", "button-icon")}重新构图</button>
+        <button class="ghost-button" data-action="regenerate-image" ${state.health?.mode !== "live" ? "disabled" : ""} title="${state.health?.mode === "live" ? "用同一语义重新构图" : "配置 OPENROUTER_API_KEY 后可重新构图"}">${icon("refresh", "button-icon")}重新构图</button>
       </div>
     </aside>
   </article>`;
@@ -455,7 +455,7 @@ function renderCreateModal() {
 individual
 transfer</textarea></div>
         <div class="form-row"><label for="level">学习级别</label><select id="level" name="level"><option>KET</option><option selected>PET</option><option>FCE</option><option>IELTS</option><option>TOEFL</option><option>GRE</option></select></div>
-        ${demoOnly ? `<p class="demo-hint">现在是原创样图模式：pour、individual、transfer 可完整体验。要生成任意新词，请在启动服务前于本机设置 <code>OPENAI_API_KEY</code>。</p>` : `<p class="demo-hint">场景策划通常几十秒完成；每张手绘图可能需要约一到两分钟，会在学习时按需生成并缓存。</p>`}
+        ${demoOnly ? `<p class="demo-hint">现在是原创样图模式：pour、individual、transfer 可完整体验。要生成任意新词，请在启动服务前配置 <code>OPENROUTER_API_KEY</code>。</p>` : `<p class="demo-hint">场景策划通常几十秒完成；每张手绘图可能需要约一到两分钟，会在学习时按需生成并缓存。</p>`}
         ${state.formError ? `<p class="form-error">${esc(state.formError)}</p>` : ""}
         <div class="modal-actions"><button type="button" class="ghost-button" data-action="close-modal">取消</button><button type="submit" class="primary-button">解析并开始 ${icon("arrowRight", "button-icon")}</button></div>
       </form>

@@ -1,0 +1,16 @@
+.git
+.github
+.openai
+.next
+.vinext
+.wrangler
+dist
+node_modules
+outputs
+work
+__pycache__
+*.pyc
+.env*
+npm-debug.log*
+assets/generated/*
+!assets/generated/.gitkeep

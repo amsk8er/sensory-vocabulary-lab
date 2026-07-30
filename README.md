@@ -21,6 +21,13 @@ python3 server.py
 
 然后打开终端显示的 `http://127.0.0.1:8779`。服务只监听本机，不依赖第三方 Python 包。
 
+### Docker / AI Builder Space
+
+项目根目录包含可直接构建的 `Dockerfile`。容器会监听平台注入的 `PORT`，并通过
+`GET /api/health` 提供健康检查。线上实时生成需要在托管平台配置
+`OPENROUTER_API_KEY`；可选配置 `VOCAB_TEXT_MODEL` 和 `VOCAB_IMAGE_MODEL`。
+这些值只应作为平台私有环境变量提交，不要写入仓库。
+
 ### 启用实时生成（OpenRouter）
 
 默认使用 OpenRouter：语义策划为 `qwen/qwen3.7-plus`，图片为 `openai/gpt-image-2`。配置放在 macOS 当前用户的私有目录，不写入项目和 Git：
