@@ -73,7 +73,11 @@ test("access code gates paid routes and image quotas fail closed", async () => {
     headers: { ...baseHeaders, ...(init.headers || {}) },
   }), env, context);
 
-  let response = await api("/api/access");
+  let response = await api("/api/health");
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).styleVersion, "embodied-deadpan-v2");
+
+  response = await api("/api/access");
   assert.equal(response.status, 200);
   assert.equal((await response.json()).authorized, false);
 
@@ -101,8 +105,10 @@ test("access code gates paid routes and image quotas fail closed", async () => {
   assert.equal((await response.json()).quota.visitorRemaining, 5);
 
   const originalFetch = globalThis.fetch;
+  const upstreamPayloads = [];
   let upstreamFails = true;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (_url, init = {}) => {
+    upstreamPayloads.push(JSON.parse(String(init.body || "{}")));
     if (upstreamFails) {
       upstreamFails = false;
       return new Response(JSON.stringify({
@@ -137,6 +143,10 @@ test("access code gates paid routes and image quotas fail closed", async () => {
     const restricted = await response.json();
     assert.equal(restricted.error.code, "provider_terms_restricted");
     assert.equal(restricted.error.retryable, false);
+    assert.match(upstreamPayloads[0].prompt, /original single-panel absurdist editorial cartoon/i);
+    assert.match(upstreamPayloads[0].prompt, /do not exaggerate merely to look comic/i);
+    assert.match(upstreamPayloads[0].prompt, /people are optional/i);
+    assert.doesNotMatch(upstreamPayloads[0].prompt, /the far side|gary larson/i);
 
     for (let index = 0; index < 5; index += 1) {
       response = await api("/api/generate-image", {

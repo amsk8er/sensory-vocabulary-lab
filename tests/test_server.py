@@ -40,9 +40,13 @@ class CoreTests(unittest.TestCase):
 
     def test_image_prompt_has_visual_guardrails(self):
         prompt = server.build_image_prompt("pour", "A person tips a kettle.")
-        self.assertIn("never render this as text", prompt)
-        self.assertIn("do not imitate any named artist", prompt)
-        self.assertIn("do not start from", prompt)
+        lower_prompt = prompt.lower()
+        self.assertIn("never render this as text", lower_prompt)
+        self.assertIn("do not imitate or reference any named artist", lower_prompt)
+        self.assertIn("do not default to", lower_prompt)
+        self.assertIn("at most one surreal premise", lower_prompt)
+        self.assertNotIn("the far side", lower_prompt)
+        self.assertNotIn("gary larson", lower_prompt)
 
     def test_frontend_assets_and_api_are_subpath_compatible(self):
         html = (PROJECT / "index.html").read_text(encoding="utf-8")
@@ -60,10 +64,41 @@ class CoreTests(unittest.TestCase):
     def test_scene_director_preserves_reference_method(self):
         instructions = server.planner_instructions("PET")
         self.assertIn("0.5 秒", instructions)
-        self.assertIn("物理动作／过程类", instructions)
+        self.assertIn("物理动作／过程", instructions)
         self.assertIn("USAGE_HOOK", instructions)
         self.assertIn("最低", instructions)
         self.assertIn("语义中心", instructions)
+
+    def test_scene_director_uses_comic_reasoning_not_exaggeration_filter(self):
+        instructions = server.planner_instructions("PET")
+        self.assertIn("漫画感”是一种选场景的思维方式", instructions)
+        self.assertIn("最好笑、最戏剧化", instructions)
+        self.assertIn("语义闸门", instructions)
+        self.assertIn("最多使用一种", instructions)
+        self.assertIn("情绪只有在词义本身", instructions)
+        self.assertIn("如果普通现实场景本身就是最快答案，不要强造荒诞", instructions)
+
+    def test_nonhuman_process_and_pour_have_minimum_sufficient_scene(self):
+        instructions = server.planner_instructions("PET")
+        self.assertIn("不要先设定“谁在做动作”", instructions)
+        self.assertIn("自然力、物体、动物、空间关系或状态变化", instructions)
+        self.assertIn("天空中一只翻扣的巨盆", instructions)
+        self.assertIn("杯子、碗、接收者或惊慌的人", instructions)
+        self.assertIn("不要为了闭合构图强行增加接收者、容器", instructions)
+
+    def test_visual_style_is_original_deadpan_single_panel(self):
+        style = server.load_style_prompt()
+        lower_style = style.lower()
+        self.assertIn("original single-panel absurdist editorial cartoon", lower_style)
+        self.assertIn("calm internal logic", lower_style)
+        self.assertIn("do not manufacture comedy through screaming faces", lower_style)
+        self.assertIn("do not exaggerate merely to look comic", lower_style)
+        self.assertIn("people are optional", lower_style)
+        self.assertNotIn("the far side", lower_style)
+        self.assertNotIn("gary larson", lower_style)
+
+    def test_new_style_version_separates_old_image_cache(self):
+        self.assertEqual(server.STYLE_VERSION, "embodied-deadpan-v2")
 
     def test_extract_responses_api_text(self):
         payload = {
