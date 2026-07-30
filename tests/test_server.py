@@ -6,6 +6,7 @@ import unittest
 from io import BytesIO
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from unittest.mock import patch
@@ -86,6 +87,107 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(payload["provider"]["only"], ["google-vertex/global"])
         self.assertFalse(payload["provider"]["allow_fallbacks"])
         self.assertNotIn("quality", payload)
+
+    def test_ai_builder_token_selects_platform_models_and_payload(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "AI_BUILDER_TOKEN": "space-token",
+                    "VOCAB_CONFIG_PATH": str(PROJECT / "tests" / ".missing-config"),
+                },
+                clear=True,
+            ),
+            patch.object(server, "load_local_config", return_value={}),
+        ):
+            self.assertEqual(server.provider(), "ai_builder")
+            self.assertEqual(
+                server.api_base(), "https://space.ai-builders.com/backend/v1"
+            )
+            self.assertEqual(server.api_key(), "space-token")
+            self.assertEqual(server.credential_source(), "AI_BUILDER_TOKEN")
+            self.assertEqual(server.text_model(), "gpt-5")
+            self.assertEqual(server.image_model(), "gpt-image-1.5")
+            self.assertEqual(server.image_endpoint(), "images/generations")
+            payload = server.image_request_payload("draw rain")
+        self.assertEqual(payload["model"], "gpt-image-1.5")
+        self.assertEqual(payload["size"], "1536x1024")
+        self.assertEqual(payload["quality"], "medium")
+        self.assertEqual(payload["response_format"], "b64_json")
+        self.assertEqual(payload["output_format"], "png")
+
+    def test_explicit_provider_can_override_ai_builder_auto_detection(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "AI_BUILDER_TOKEN": "space-token",
+                    "VOCAB_PROVIDER": "openrouter",
+                    "OPENROUTER_API_KEY": "openrouter-token",
+                },
+                clear=True,
+            ),
+            patch.object(server, "load_local_config", return_value={}),
+        ):
+            self.assertEqual(server.provider(), "openrouter")
+            self.assertEqual(server.api_key(), "openrouter-token")
+            self.assertEqual(server.text_model(), "qwen/qwen3.7-plus")
+            self.assertEqual(server.image_model(), "openai/gpt-image-2")
+
+    def test_ai_builder_planner_uses_documented_json_mode(self):
+        model_output = {
+            "title": "pour",
+            "words": [
+                {
+                    "word": "pour",
+                    "pos": "verb",
+                    "phonetic": "/pɔːr/",
+                    "coreSenseCn": "倾倒",
+                    "sensoryPromptCn": "什么东西成股落下？",
+                    "feelingChips": ["向下", "连续", "成股"],
+                    "exampleEn": "Rain poured down.",
+                    "exampleZh": "大雨倾盆而下。",
+                    "scenes": [
+                        {
+                            "captionCn": "倾盆雨",
+                            "imagePrompt": "A solid sheet of rain falls downward.",
+                            "usageHookCn": "成股向下。",
+                        },
+                        {
+                            "captionCn": "倾倒颜料",
+                            "imagePrompt": "Paint flows from a tipped bucket.",
+                            "usageHookCn": "液体连续流出。",
+                        },
+                    ],
+                }
+            ],
+        }
+        captured: dict[str, Any] = {}
+
+        def fake_request(endpoint, payload, key, *, timeout):
+            captured.update(
+                endpoint=endpoint,
+                payload=payload,
+                key=key,
+                timeout=timeout,
+            )
+            return {
+                "choices": [{"message": {"content": json.dumps(model_output)}}]
+            }, None
+
+        with (
+            patch.dict(os.environ, {"AI_BUILDER_TOKEN": "space-token"}, clear=True),
+            patch.object(server, "load_local_config", return_value={}),
+            patch.object(server, "openai_request", side_effect=fake_request),
+        ):
+            pack = server.plan_wordpack(["pour"], "PET", server.api_key())
+        self.assertEqual(captured["endpoint"], "chat/completions")
+        self.assertEqual(captured["payload"]["model"], "gpt-5")
+        self.assertEqual(
+            captured["payload"]["response_format"], {"type": "json_object"}
+        )
+        self.assertIn("JSON Schema", captured["payload"]["messages"][0]["content"])
+        self.assertEqual(pack["words"][0]["word"], "pour")
 
     def test_provider_terms_error_is_actionable_and_not_retryable(self):
         body = json.dumps(

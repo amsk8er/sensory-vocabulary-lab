@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""词汇感官实验室：零依赖静态服务器与 OpenRouter/OpenAI API 代理。"""
+"""词汇感官实验室：零依赖静态服务器与可切换的 OpenAI 兼容模型代理。"""
 
 from __future__ import annotations
 
@@ -31,9 +31,13 @@ GENERATED_DIR = ROOT / "assets" / "generated"
 APP_SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "词汇感官实验室"
 
 DEFAULT_PROVIDER = "openrouter"
-DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
-DEFAULT_TEXT_MODEL = "qwen/qwen3.7-plus"
-DEFAULT_IMAGE_MODEL = "openai/gpt-image-2"
+OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
+OPENROUTER_TEXT_MODEL = "qwen/qwen3.7-plus"
+OPENROUTER_IMAGE_MODEL = "openai/gpt-image-2"
+AI_BUILDER_API_BASE = "https://space.ai-builders.com/backend/v1"
+AI_BUILDER_TEXT_MODEL = "gpt-5"
+AI_BUILDER_IMAGE_MODEL = "gpt-image-1.5"
+OPENAI_API_BASE = "https://api.openai.com/v1"
 STYLE_VERSION = "sensory-ink-v1"
 MAX_BODY_BYTES = 64 * 1024
 MAX_WORDS = 8
@@ -112,19 +116,36 @@ def configured_value(env_name: str, config_name: str, default: str) -> str:
 
 
 def provider() -> str:
-    return configured_value("VOCAB_PROVIDER", "provider", DEFAULT_PROVIDER).casefold()
+    configured = configured_value("VOCAB_PROVIDER", "provider", "")
+    if configured:
+        return configured.casefold()
+    if os.environ.get("AI_BUILDER_TOKEN", "").strip():
+        return "ai_builder"
+    return DEFAULT_PROVIDER
 
 
 def text_model() -> str:
-    return configured_value("VOCAB_TEXT_MODEL", "text_model", DEFAULT_TEXT_MODEL)
+    configured = configured_value("VOCAB_TEXT_MODEL", "text_model", "")
+    if configured:
+        return configured
+    return AI_BUILDER_TEXT_MODEL if provider() == "ai_builder" else OPENROUTER_TEXT_MODEL
 
 
 def image_model() -> str:
-    return configured_value("VOCAB_IMAGE_MODEL", "image_model", DEFAULT_IMAGE_MODEL)
+    configured = configured_value("VOCAB_IMAGE_MODEL", "image_model", "")
+    if configured:
+        return configured
+    return AI_BUILDER_IMAGE_MODEL if provider() == "ai_builder" else OPENROUTER_IMAGE_MODEL
 
 
 def api_key() -> str:
-    for name in ("OPENROUTER_API_KEY", "OPENAI_API_KEY"):
+    provider_key_names = {
+        "ai_builder": ("AI_BUILDER_TOKEN", "AI_BUILDER_API_KEY"),
+        "openrouter": ("OPENROUTER_API_KEY",),
+        "openai": ("OPENAI_API_KEY",),
+        "openai_compatible": ("OPENAI_COMPATIBLE_API_KEY", "OPENAI_API_KEY"),
+    }
+    for name in ("VOCAB_API_KEY", *provider_key_names.get(provider(), ("OPENAI_API_KEY",))):
         value = os.environ.get(name, "").strip()
         if value:
             return value
@@ -140,10 +161,15 @@ def api_key() -> str:
 
 
 def credential_source() -> str:
-    if os.environ.get("OPENROUTER_API_KEY", "").strip():
-        return "OPENROUTER_API_KEY"
-    if os.environ.get("OPENAI_API_KEY", "").strip():
-        return "OPENAI_API_KEY"
+    provider_key_names = {
+        "ai_builder": ("AI_BUILDER_TOKEN", "AI_BUILDER_API_KEY"),
+        "openrouter": ("OPENROUTER_API_KEY",),
+        "openai": ("OPENAI_API_KEY",),
+        "openai_compatible": ("OPENAI_COMPATIBLE_API_KEY", "OPENAI_API_KEY"),
+    }
+    for name in ("VOCAB_API_KEY", *provider_key_names.get(provider(), ("OPENAI_API_KEY",))):
+        if os.environ.get(name, "").strip():
+            return name
     path = key_path()
     try:
         if path.stat().st_mode & 0o077:
@@ -154,7 +180,16 @@ def credential_source() -> str:
 
 
 def api_base() -> str:
-    return configured_value("OPENAI_BASE_URL", "api_base", DEFAULT_API_BASE).rstrip("/")
+    configured = configured_value("VOCAB_API_BASE", "api_base", "")
+    if not configured:
+        configured = os.environ.get("OPENAI_BASE_URL", "").strip()
+    if configured:
+        return configured.rstrip("/")
+    if provider() == "ai_builder":
+        return AI_BUILDER_API_BASE
+    if provider() == "openrouter":
+        return OPENROUTER_API_BASE
+    return OPENAI_API_BASE
 
 
 def image_endpoint() -> str:
@@ -191,13 +226,16 @@ def image_request_payload(prompt: str) -> dict[str, Any]:
                 "VOCAB_IMAGE_QUALITY", "image_quality", "medium"
             )
         return payload
-    return {
+    payload = {
         "model": model,
         "prompt": prompt,
         "size": configured_value("VOCAB_IMAGE_SIZE", "image_size", "1536x1024"),
         "quality": configured_value("VOCAB_IMAGE_QUALITY", "image_quality", "medium"),
         "n": 1,
     }
+    if provider() == "ai_builder":
+        payload.update({"response_format": "b64_json", "output_format": "png"})
+    return payload
 
 
 def clean_words(raw: Any) -> list[str]:
@@ -372,8 +410,8 @@ def openai_request(
                 raise ServiceError(
                     503,
                     "provider_terms_restricted",
-                    "当前 OpenRouter 账户没有所选模型的使用资格（常见原因是账户或账单地区受模型条款限制）。"
-                    "这不是单词或画面描述触发审核，请站点维护者联系 OpenRouter 支持。",
+                    "当前模型账户没有所选模型的使用资格（常见原因是账户或账单地区受模型条款限制）。"
+                    "这不是单词或画面描述触发审核，请站点维护者检查模型提供商设置。",
                     details={"retryable": False, "upstreamStatus": 403},
                 ) from exc
             if remote_code == "moderation_blocked":
@@ -482,28 +520,39 @@ def plan_wordpack(words: list[str], level: str, key: str) -> dict[str, Any]:
         raise ServiceError(
             503,
             "api_key_missing",
-            "当前是演示模式。可直接体验 pour、individual、transfer；生成新词需要本机私有 API Key。",
-            details={"setup": "请按 README 配置 OpenRouter Key。"},
+            "当前是演示模式。可直接体验 pour、individual、transfer；生成新词需要服务端模型凭证。",
+            details={"setup": "请按 README 配置所选模型提供商的服务端凭证。"},
         )
 
-    if provider() == "openrouter":
-        payload = {
-            "model": text_model(),
-            "messages": [
-                {"role": "system", "content": planner_instructions(level)},
-                {
-                    "role": "user",
-                    "content": "Create a word pack for: " + ", ".join(words),
-                },
-            ],
-            "response_format": {
+    if provider() in {"openrouter", "ai_builder", "openai_compatible"}:
+        response_format: dict[str, Any]
+        instructions = planner_instructions(level)
+        if provider() == "ai_builder":
+            response_format = {"type": "json_object"}
+            instructions += (
+                "\n\n只返回一个 JSON 对象，不要使用 Markdown 代码块。"
+                "对象必须严格符合这个 JSON Schema：\n"
+                + json.dumps(planner_schema(), ensure_ascii=False)
+            )
+        else:
+            response_format = {
                 "type": "json_schema",
                 "json_schema": {
                     "name": "vocabulary_wordpack",
                     "strict": True,
                     "schema": planner_schema(),
                 },
-            },
+            }
+        payload = {
+            "model": text_model(),
+            "messages": [
+                {"role": "system", "content": instructions},
+                {
+                    "role": "user",
+                    "content": "Create a word pack for: " + ", ".join(words),
+                },
+            ],
+            "response_format": response_format,
             "max_tokens": 6000,
         }
         response, _ = openai_request("chat/completions", payload, key, timeout=120)
@@ -585,12 +634,12 @@ def generate_image(
         raise ServiceError(
             503,
             "api_key_missing",
-            "实时手绘生成需要本机私有 API Key。",
-            details={"setup": "请按 README 配置 OpenRouter Key。"},
+            "实时手绘生成需要服务端模型凭证。",
+            details={"setup": "请按 README 配置所选模型提供商的服务端凭证。"},
         )
 
     final_prompt = build_image_prompt(word, scene_prompt)
-    cache_material = f"{image_model()}\n{STYLE_VERSION}\n{final_prompt}"
+    cache_material = f"{provider()}\n{image_model()}\n{STYLE_VERSION}\n{final_prompt}"
     if regenerate:
         cache_material += "\n" + uuid.uuid4().hex
     digest = hashlib.sha256(cache_material.encode("utf-8")).hexdigest()[:24]
