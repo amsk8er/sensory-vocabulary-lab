@@ -52,6 +52,10 @@ class CoreTests(unittest.TestCase):
         self.assertIn("const APP_BASE_PATH", javascript)
         self.assertIn("fetch(appPath(path)", javascript)
         self.assertIn("return appPath(url)", javascript)
+        self.assertIn('"/api/packs"', javascript)
+        self.assertIn('"/api/access"', javascript)
+        self.assertIn("regenerate-entry", javascript)
+        self.assertIn("sensory-vocab-imported-v1", javascript)
 
     def test_scene_director_preserves_reference_method(self):
         instructions = server.planner_instructions("PET")

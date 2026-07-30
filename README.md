@@ -10,6 +10,7 @@
 - “场景猜词”和“一词多境”两种复习游戏。
 - 无密钥演示模式：内置 `pour`、`individual`、`transfer` 和四张原创样图。
 - 实时模式：语义策划、两场景设计、按需生图、本地缓存、重新构图和结构化错误提示。
+- Builder Space 共享词库：固定访问密钥、词包与图片持久保存、按“单词 + 学习级别”跨词包复用。
 
 ## 启动
 
@@ -33,6 +34,16 @@ python3 server.py
 `VOCAB_TEXT_MODEL`、`VOCAB_IMAGE_MODEL` 可分别覆盖地址、凭证和模型。
 `VOCAB_PROVIDER` 未设置而运行环境存在 `AI_BUILDER_TOKEN` 时，会自动选择
 AI Builder；显式设置其他提供商时不会误用平台 Token。
+
+组合部署在 Cindy Builder Space 时，浏览器不会直接使用模型凭证。站长另行生成一个
+至少 24 位的随机访问密钥，只把其 SHA-256 摘要配置为
+`SENSORY_VOCAB_ACCESS_KEY_SHA256`。验证成功后服务端签发 7 天有效的 HttpOnly
+Cookie；明文访问密钥不会进入仓库、数据库、日志或浏览器存储。
+
+该部署复用 Portal 的 PostgreSQL，新建隔离的 `vocab_*` 表保存共享词包、词条与
+压缩 WebP 图片。同一个规范化单词在相同学习级别只生成一次；模型或 Prompt 升级
+不会自动覆盖旧内容，只有用户明确选择“重新构图”或“重做整个词条”才会原子替换，
+并同步更新所有引用该词的词包。
 
 ### 启用实时生成（OpenRouter）
 
@@ -78,6 +89,11 @@ HttpOnly 会话 Cookie；原始 IP 不落库，只保存加盐摘要。默认每
 | `GET /api/demo` | 返回内置词包 |
 | `POST /api/plan` | 用严格 JSON Schema 生成词义与两个视觉场景 |
 | `POST /api/generate-image` | 生成或命中本地图像缓存 |
+| `GET/POST /api/packs` | 分页读取共享词包，或优先读取缓存后创建词包 |
+| `POST /api/scenes/:id/regenerate` | 替换一幅场景图并同步所有词包 |
+| `POST /api/entries/:id/regenerate` | 原子重做文字、两个场景与图片 |
+| `GET /api/images/:id` | 鉴权后读取持久化图片 |
+| `POST /api/import/legacy` | 幂等导入浏览器旧词包 |
 
 实时语义策划通过 OpenRouter 的 OpenAI 兼容 Chat Completions API 使用 JSON Schema；图片通过 OpenRouter Image API 生成。图片生成会对暂时性 `429/5xx` 做一次重试，对安全拦截和输入错误不盲目重试。
 
